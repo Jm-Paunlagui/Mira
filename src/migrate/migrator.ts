@@ -4,7 +4,7 @@
  * ============================================================================
  *
  *   // migrations/20261125_0001_create_orders.ts
- *   import type { MigrationContext } from "@jm-paunlagui/mira";
+ *   import type { MigrationContext } from "@paunlagui/mira";
  *   import { Orders } from "../src/db/tables";
  *   export async function up({ schema, createTable }: MigrationContext) { await createTable(Orders); }
  *   export async function down({ schema }: MigrationContext) { await schema.dropTable("ORDERS"); }
@@ -283,7 +283,7 @@ function migrationFileName(name: string, now: Date = new Date()): string {
 }
 
 /** The body of a new migration file. */
-function migrationTemplate(importFrom = "@jm-paunlagui/mira"): string {
+function migrationTemplate(importFrom = "@paunlagui/mira"): string {
   return `import type { MigrationContext } from ${JSON.stringify(importFrom)};
 
 export async function up({ schema, createTable, collection, execute }: MigrationContext) {

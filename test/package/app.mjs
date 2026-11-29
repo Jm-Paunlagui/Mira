@@ -1,6 +1,6 @@
 // PACKAGE CHECK — an ES module on plain Node: named imports from the CommonJS build.
 import assert from "node:assert/strict";
-import { createMira, fromEnv, initDriver } from "@jm-paunlagui/mira";
+import { createMira, fromEnv, initDriver } from "@paunlagui/mira";
 
 const config = fromEnv({ pools: { shop: "PKG_DB" }, env: process.env });
 const mira = createMira({ ...config, logger: false });

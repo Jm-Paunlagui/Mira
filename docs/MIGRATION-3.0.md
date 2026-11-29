@@ -9,7 +9,7 @@ This guide is for apps on 2.x, and for apps that carry a copy of Mira's adapter 
 ## 1. Install
 
 ```bash
-bun add @jm-paunlagui/mira@3     # or: npm install @jm-paunlagui/mira@3
+bun add @paunlagui/mira@3     # or: npm install @paunlagui/mira@3
 ```
 
 Import everything from the package root. Deep paths (`.../dist/...`, `src/utils/oracle-mongo-wrapper/...`) are not part of the API.
@@ -20,7 +20,7 @@ Create the Mira instance once, in one module, and import it wherever you used `c
 
 ```ts
 // src/config/mira.ts
-import { createMira, buildTNSConnectString } from "@jm-paunlagui/mira";
+import { createMira, buildTNSConnectString } from "@paunlagui/mira";
 
 const env = process.env;
 // 2.x always connected through this TNS descriptor (SID, load balancing, SELECT failover).
@@ -143,7 +143,7 @@ A blank variable counts as unset; a number that does not parse throws, naming th
 
 ## Checklist
 
-- [ ] `@jm-paunlagui/mira@3` installed; copied adapter / wrapper deleted
+- [ ] `@paunlagui/mira@3` installed; copied adapter / wrapper deleted
 - [ ] One `createMira()` config module; credentials from your own variables
 - [ ] `createDb(...)` → `mira.db(...)` everywhere; imports from the package root
 - [ ] Boot: `await mira.open()`; shutdown: `await mira.close()`

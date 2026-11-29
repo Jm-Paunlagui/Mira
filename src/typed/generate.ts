@@ -19,7 +19,7 @@ import type { WrapperDb } from "../driver/db";
 export interface GenerateOptions {
   /** Table names (exact, upper-case as Oracle stores them) or LIKE patterns ("SIM_%"). Default: every table. */
   tables?: string[];
-  /** Module the generated file imports defineTable and t from. Default "@jm-paunlagui/mira". */
+  /** Module the generated file imports defineTable and t from. Default "@paunlagui/mira". */
   importFrom?: string;
 }
 
@@ -127,7 +127,7 @@ function columnCode(c: CatalogColumn): string {
  * @returns the source of a TypeScript module (one export per table, plus its row type)
  */
 async function generateTableTypes(db: WrapperDb, options: GenerateOptions = {}): Promise<string> {
-  const { tables, importFrom = "@jm-paunlagui/mira" } = options;
+  const { tables, importFrom = "@paunlagui/mira" } = options;
   const binds: Record<string, string> = {};
   let where = "";
   if (tables && tables.length > 0) {

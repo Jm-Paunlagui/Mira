@@ -27,7 +27,7 @@ Documentation goes stale faster than anyone expects — including a large, well-
 
 | | |
 | - | - |
-| **Project** | Mira (`@jm-paunlagui/mira` on npm) — a TypeScript library that gives MongoDB-style queries on Oracle: `createMira()` over node-oracledb pools, typed collections, aggregation pipelines, all compiled to Oracle SQL with bind variables. A **library**, not a server: there is no HTTP layer, no routes, no UI. |
+| **Project** | Mira (`@paunlagui/mira` on npm) — a TypeScript library that gives MongoDB-style queries on Oracle: `createMira()` over node-oracledb pools, typed collections, aggregation pipelines, all compiled to Oracle SQL with bind variables. A **library**, not a server: there is no HTTP layer, no routes, no UI. |
 | **Repo root** | `/Users/carolnicole/WebAndCloudDevelopment/Mira` |
 | **Surfaces** | One: the library at the repo root (`package.json`). `sim/` and `test/` are not separately buildable — they run against `src/`. |
 | **Version** | Read it from `package.json` `version`; do not trust a recorded number. |

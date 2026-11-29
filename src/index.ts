@@ -3,7 +3,7 @@
 /**
  * @fileoverview Mira's public API: the only entry point in package.json "exports".
  *
- *   import { createMira, defineTable, t } from "@jm-paunlagui/mira";
+ *   import { createMira, defineTable, t } from "@paunlagui/mira";
  *
  * Anything a user may import is re-exported here; internal paths are not
  * part of the API. A new public function or class must be added below.

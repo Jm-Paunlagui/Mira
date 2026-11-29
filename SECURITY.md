@@ -36,7 +36,7 @@ straight into a filter.** A body or query string can carry operators
 (`{ "NAME": { "$ne": "" } }`). Reduce it to equality first:
 
 ```ts
-import { sanitizeFilter } from "@jm-paunlagui/mira";
+import { sanitizeFilter } from "@paunlagui/mira";
 users.find({ ...sanitizeFilter(req.query), TENANT_ID: tenantId });
 ```
 
