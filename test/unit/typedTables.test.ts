@@ -219,7 +219,7 @@ describe("unit: generateTableTypes (stub catalogue)", () => {
     expect(seen.sql).toContain("ut.TABLE_NAME = :t0 OR ut.TABLE_NAME LIKE :t1");
     expect(seen.binds).toEqual({ t0: "SIM_ORDERS", t1: "SIM_%" });
     expect(seen.opts).toEqual({ outFormat: 4002, fetchInfo: { DATA_DEFAULT: { type: 2001 } } });
-    expect(code).toContain('from "@jm-paunlagui/mira";');
+    expect(code).toContain('from "@paunlagui/mira";');
     expect(code).not.toContain("defineTable(\"");
     const all: { sql?: string } = {};
     await generateTableTypes(stub([], all));
