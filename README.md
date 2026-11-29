@@ -54,17 +54,17 @@ Oracle Database
 Mira runs on **Node.js 20+** and on **Bun 1.4+**. Install it from npm (it brings `oracledb`):
 
 ```bash
-npm install @jm-paunlagui/mira    # or: bun add @jm-paunlagui/mira
+npm install @paunlagui/mira    # or: bun add @paunlagui/mira
 ```
 
-The package ships compiled CommonJS with `.d.ts` types, so editors and `tsc` type-check your calls. `import { … } from "@jm-paunlagui/mira"` and `require("@jm-paunlagui/mira")` both work; everything public is on the package root.
+The package ships compiled CommonJS with `.d.ts` types, so editors and `tsc` type-check your calls. `import { … } from "@paunlagui/mira"` and `require("@paunlagui/mira")` both work; everything public is on the package root.
 
 ### Connect
 
 Pass your pools to `createMira()`. Mira reads no environment variable, writes no file and initialises no driver until you use it, so the credentials can come from anywhere: `.env`, a secrets manager, a config file.
 
 ```ts
-import { createMira } from "@jm-paunlagui/mira";
+import { createMira } from "@paunlagui/mira";
 
 const mira = createMira({
     pools: {
@@ -167,7 +167,7 @@ mira.health.nudge("appDb");                  // check soon, outside the cadence
 Every error that leaves `withConnection`, and so every collection method, is a `MiraDbError`:
 
 ```ts
-import { MiraDbError } from "@jm-paunlagui/mira";
+import { MiraDbError } from "@paunlagui/mira";
 
 try {
     await Orders.insertOne(order);
@@ -199,7 +199,7 @@ Retry with backoff on `connectivity` or `saturation` when `outcomeUnknown` is fa
 | `MIRA_DRIVER_MODE`, `MIRA_DRIVER_LIB_DIR` | optional, see [Thin or Thick mode](#thin-or-thick-mode) |
 
 ```ts
-import { createMira, fromEnv } from "@jm-paunlagui/mira";
+import { createMira, fromEnv } from "@paunlagui/mira";
 
 const mira = createMira(fromEnv());   // MIRA_DB_* → appDb
 const both = createMira(fromEnv({ pools: { appDb: "MIRA_DB", reporting: "MIRA_RPT" }, defaultPool: "appDb" }));
@@ -252,7 +252,7 @@ Working from a clone of this repository instead, `bun run build` writes the same
 Describe a table once and TypeScript checks every query on it: filter keys and values, inserts, updates, sorts and projections. The row types follow what Mira really returns.
 
 ```ts
-import { defineTable, t, Transaction } from "@jm-paunlagui/mira";
+import { defineTable, t, Transaction } from "@paunlagui/mira";
 
 export const Orders = defineTable("ORDERS", {
     ID: t.id(),                                   // NUMBER identity PK: Oracle assigns it
@@ -315,7 +315,7 @@ The command connects with `MIRA_DB_*` (see [Config from environment variables](#
 Declare how typed tables relate, once every table exists, then fetch related rows **in the same statement**: no extra query per row.
 
 ```ts
-import { defineTable, t, relations, hasMany, hasOne, belongsTo } from "@jm-paunlagui/mira";
+import { defineTable, t, relations, hasMany, hasOne, belongsTo } from "@paunlagui/mira";
 
 export const Customers = defineTable("CUSTOMERS", { ID: t.id(), NAME: t.text(60) });
 export const Orders = defineTable("ORDERS", { ID: t.id(), CUSTOMER_ID: t.number(), TOTAL: t.money() });
@@ -417,7 +417,7 @@ await members.aggregate([
 A typed table can ask Mira to maintain timestamps, delete softly, run hooks around writes, and check writes against its columns:
 
 ```ts
-import { defineTable, t, MiraValidationError } from "@jm-paunlagui/mira";
+import { defineTable, t, MiraValidationError } from "@paunlagui/mira";
 
 const AuditLog = defineTable("AUDIT_LOG", { ID: t.id(), WHAT: t.text(200) });
 const Members = defineTable("MEMBERS", {
@@ -480,7 +480,7 @@ await members.insertOne({ ID: 2, NAME: "x".repeat(50), POINTS: 1.5 });
 A `t.version()` column stops two people who read the same row from silently overwriting each other:
 
 ```ts
-import { defineTable, t, MiraConcurrencyError } from "@jm-paunlagui/mira";
+import { defineTable, t, MiraConcurrencyError } from "@paunlagui/mira";
 
 const Docs = defineTable("DOCS", { ID: t.number(10).primaryKey(), TITLE: t.text(80), VERSION: t.version() });
 const docs = Docs.on(db);
@@ -526,7 +526,7 @@ for await (const order of orders.find({ STATUS: "open" }).sort({ ID: 1 })) {
 **Raw SQL: the ``sql`…` `` tag.** For the statement the API doesn't cover. Every interpolated value becomes a bind, so a value can never change the statement:
 
 ```ts
-import { sql } from "@jm-paunlagui/mira";
+import { sql } from "@paunlagui/mira";
 
 const rows = await sql`
   SELECT STORE_ID, SUM(TOTAL) AS TOTAL FROM ${sql.ident("ORDERS")}
@@ -545,7 +545,7 @@ const { rowsAffected } = await sql`UPDATE ORDERS SET STATUS = ${"closed"} WHERE 
 **Query events: `onQuery()`.** A callback after every statement, for slow-query logs or metrics:
 
 ```ts
-import { onQuery } from "@jm-paunlagui/mira";
+import { onQuery } from "@paunlagui/mira";
 
 const stop = onQuery((e) => {
   if (e.durationMs > 500) logger.warning(`slow ${e.operation} (${e.durationMs} ms, ${e.bindCount} binds): ${e.sql}`);
@@ -571,7 +571,7 @@ npx mira migrate down                   # roll back the newest one (--steps n, -
 
 ```ts
 // migrations/20261125070809_create_orders.ts
-import type { MigrationContext } from "@jm-paunlagui/mira";
+import type { MigrationContext } from "@paunlagui/mira";
 import { Orders } from "../src/db/tables";        // a defineTable() definition
 
 export async function up({ createTable, collection, schema, execute }: MigrationContext) {
@@ -702,7 +702,7 @@ await users.drop(); // ⚠️ Permanent! Deletes the table and all its data
 A filter is a small query language, so a request body or query string must never become one as is. `?name[$ne]=x` arrives as `{ name: { $ne: "x" } }`. `sanitizeFilter()` keeps plain values (string, number, boolean, null, Date) as equality and refuses every operator, nested object and list:
 
 ```js
-import { sanitizeFilter } from "@jm-paunlagui/mira";
+import { sanitizeFilter } from "@paunlagui/mira";
 
 // GET /users?city=Cebu&status=active
 await users.find({ ...sanitizeFilter(req.query), tenantId: user.tenantId }).toArray();
@@ -1353,7 +1353,7 @@ await orders.aggregate([
 Name a query, then reference it — like SQL variables.
 
 ```js
-const { withCTE } = require("@jm-paunlagui/mira");
+const { withCTE } = require("@paunlagui/mira");
 
 const result = await withCTE(db, {
     activeUsers: users.find({ status: "active" }).project({ id: 1, name: 1 }),
@@ -1376,7 +1376,7 @@ const result = await withCTE(db, {
 For parent-child hierarchical data (org charts, categories, file trees):
 
 ```js
-const { withRecursiveCTE } = require("@jm-paunlagui/mira");
+const { withRecursiveCTE } = require("@paunlagui/mira");
 
 const orgChart = await withRecursiveCTE(db, "org", {
     anchor: employees.find({ managerId: null }), // Start: employees with no manager (root nodes)
@@ -1421,7 +1421,7 @@ await withRecursiveCTE(db, "a", {
 `series(db, { start, end, step?, unit?, as? })` gives one row per value from `start` to `end` inclusive: numbers, or dates by `day` / `week` / `month` / `quarter` / `year`. Use `.toArray()` or `.aggregate(pipeline)`:
 
 ```js
-const { series } = require("@jm-paunlagui/mira");
+const { series } = require("@paunlagui/mira");
 
 // Month-ends of 2026 (a depreciation schedule)
 await series(db, { start: new Date(2026, 0, 1), end: new Date(2026, 11, 1), unit: "month", as: "m" })

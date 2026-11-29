@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.1] — 2026-11-29
+
+### Changed
+
+- **The npm package is `@paunlagui/mira`.** 3.1.0 was tagged as `@jm-paunlagui/mira`, but that scope does not exist on npm, so it was never published. 3.1.1 is 3.1.0 under the new name, with no code changes. Install with `bun add @paunlagui/mira@3` (or `npm install @paunlagui/mira@3`) and import from `"@paunlagui/mira"`. The default import path in the files that `mira generate` and `createMigrator().create()` write is now `@paunlagui/mira`; pass `--import` / `importFrom` to keep another.
+
 ## [3.1.0] — 2026-11-28
 
 Theme: security, performance, chaos and reliability. A red-team pass (a new SQL-text fuzzer, plus hand-written attacks) found five ways for a caller's text to reach SQL unescaped. Each is fixed and has a regression test. A TCP chaos proxy then showed a database that stops answering could hang Mira; every call, health check, pool open, release and close is now bounded, errors say whether a write may have happened (`MiraDbError.outcomeUnknown`), and two Thick-mode pool defects found on the way are fixed. **Upgrade if your app passes request input into filters, builds views from filters, or runs in Thick mode.**

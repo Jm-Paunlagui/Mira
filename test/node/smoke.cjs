@@ -11,7 +11,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const sdtzBefore = process.env.ORA_SDTZ;
-const { createMira, fromEnv, initDriver, OracleCollection } = require("@jm-paunlagui/mira");
+const { createMira, fromEnv, initDriver, OracleCollection } = require("@paunlagui/mira");
 // Importing the package initialises nothing: no session time zone, no Oracle Client.
 assert.equal(process.env.ORA_SDTZ, sdtzBefore, "import must not touch ORA_SDTZ");
 
@@ -19,7 +19,7 @@ const T = "MIRA_NODE_SMOKE";
 
 async function main() {
   assert.equal(typeof globalThis.Bun, "undefined", "run this with node, not bun");
-  assert.match(require.resolve("@jm-paunlagui/mira"), /[\\/]dist[\\/]/, "the package must resolve to dist/");
+  assert.match(require.resolve("@paunlagui/mira"), /[\\/]dist[\\/]/, "the package must resolve to dist/");
 
   const driver = initDriver();
   assert.ok(driver.mode === "thin" || driver.mode === "thick");

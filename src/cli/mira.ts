@@ -25,7 +25,7 @@ const USAGE = `Usage:
 Options:
   --out <file>       generate types: write the module here (default: stdout)
   --tables <list>    generate types: comma-separated table names; a name with % is a LIKE pattern
-  --import <module>  module the generated files import from (default: @jm-paunlagui/mira)
+  --import <module>  module the generated files import from (default: @paunlagui/mira)
   --dir <dir>        migration files (default: ./migrations)
   --to <name>        up: apply up to and including <name>; down: roll back every migration after <name>
   --steps <n>        down: how many migrations to roll back (default 1)

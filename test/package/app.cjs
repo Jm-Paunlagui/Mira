@@ -3,9 +3,9 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const sdtz = process.env.ORA_SDTZ;
-const { createMira, OracleCollection } = require("@jm-paunlagui/mira");
+const { createMira, OracleCollection } = require("@paunlagui/mira");
 assert.equal(process.env.ORA_SDTZ, sdtz, "require() initialises nothing");
-assert.match(require.resolve("@jm-paunlagui/mira"), /node_modules[\\/]@jm-paunlagui[\\/]mira[\\/]dist[\\/]index\.js$/);
+assert.match(require.resolve("@paunlagui/mira"), /node_modules[\\/]@paunlagui[\\/]mira[\\/]dist[\\/]index\.js$/);
 
 (async () => {
   const env = process.env;
