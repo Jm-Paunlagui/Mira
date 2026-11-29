@@ -75,7 +75,7 @@ describe("unit: new migration files", () => {
   });
 
   it("migrationTemplate: up and down, importing the package by default", () => {
-    expect(migrationTemplate()).toContain('import type { MigrationContext } from "@jm-paunlagui/mira";');
+    expect(migrationTemplate()).toContain('import type { MigrationContext } from "@paunlagui/mira";');
     expect(migrationTemplate("../src")).toContain('from "../src";');
     expect(migrationTemplate()).toMatch(/export async function up\([\s\S]*export async function down\(/);
   });

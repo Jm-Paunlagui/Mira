@@ -1,12 +1,12 @@
 /**
- * PACKAGE CHECK — a TypeScript app that installed @jm-paunlagui/mira from the
+ * PACKAGE CHECK — a TypeScript app that installed @paunlagui/mira from the
  * packed tarball, in an empty project with no .env. Type-checked strictly
  * (skipLibCheck: false, so the published .d.ts files are checked too), then run
  * with Bun. Its pool is named "shop" and its credentials come from its own
  * variables (PKG_DB_*): Mira must not need MIRA_* or any 2.x name.
  */
 import fs from "node:fs";
-import { createMira, defineTable, t, MiraConfigError, type MiraDb } from "@jm-paunlagui/mira";
+import { createMira, defineTable, t, MiraConfigError, type MiraDb } from "@paunlagui/mira";
 
 const assert = (ok: unknown, what: string) => {
   if (!ok) throw new Error(`package check failed: ${what}`);
