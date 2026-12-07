@@ -341,6 +341,36 @@ describe("unit: aggregate pipeline", () => {
     expect(() => agg([{ $having: { X: { $gt: 1 } } }])).toThrow(/\$having must directly follow a \$group/);
   });
 
+  it("the caller's pipeline is not modified, and a reused $group stage does not carry a HAVING into another pipeline", () => {
+    const group = { _id: "$R", total: { $sum: "$A" } };
+    const groupStage = { $group: group };
+    const havingStage = { $having: { total: { $gt: 1 } } };
+    const pipeline = [groupStage, havingStage];
+    const before = JSON.stringify(pipeline);
+
+    const withHaving = agg(pipeline).sql;
+    expect(withHaving).toContain('HAVING SUM("A") > :having_0');
+    // Same array, same stage objects, same content: nothing spliced, no _having added.
+    expect(pipeline).toHaveLength(2);
+    expect(pipeline[0]).toBe(groupStage);
+    expect(pipeline[1]).toBe(havingStage);
+    expect(JSON.stringify(pipeline)).toBe(before);
+    expect(Object.keys(groupStage)).toEqual(["$group"]);
+    expect(Object.keys(group)).toEqual(["_id", "total"]);
+    // Building the same array again gives the same SQL (the $having is still there to find).
+    expect(agg(pipeline).sql).toBe(withHaving);
+
+    // The reused $group stage in a pipeline with no $having has no HAVING.
+    expect(agg([groupStage]).sql).not.toContain("HAVING");
+
+    // The adjacent-$match merge does not rewrite the caller's array either.
+    const matches = [{ $match: { A: 1 } }, { $match: { B: 2 } }];
+    const matchesBefore = JSON.stringify(matches);
+    agg(matches);
+    expect(JSON.stringify(matches)).toBe(matchesBefore);
+    expect(matches).toHaveLength(2);
+  });
+
   it("SECURITY: an operand that is not a value or an expression is refused, never spliced", () => {
     const evil = { toString: () => "1) UNION SELECT PASSWORD FROM DBA_USERS --" };
     expect(() => agg([{ $project: { X: { $cond: { if: { A: 1 }, then: 1, else: evil } } } }])).toThrow(/Unsupported operand of type Object/);

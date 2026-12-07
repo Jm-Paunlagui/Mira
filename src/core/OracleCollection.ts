@@ -32,7 +32,7 @@
  *     findOneAndDelete() → Find a row, delete it, and return the deleted row
  *     findOneAndReplace() → Find a row and replace all its fields
  *     countDocuments() → Count rows matching a filter
- *     estimatedDocumentCount() → Fast count from Oracle metadata (no full scan)
+ *     estimatedDocumentCount() → Approximate count from optimizer statistics (may be 0 or stale)
  *     distinct()       → Get unique values of a column
  *
  *   Writing data:
@@ -680,13 +680,18 @@ class OracleCollection {
     }
 
     /**
-     * Fast estimated count from Oracle's USER_TABLES metadata.
+     * Estimated count from Oracle's optimizer statistics (USER_TABLES.NUM_ROWS).
      *
-     * This does NOT scan the table — it reads the last-known row count
-     * from Oracle's internal statistics. This is extremely fast but may
-     * be slightly stale (until the next ANALYZE/DBMS_STATS run).
+     * This does NOT scan the table, so it is instant on a big table, but it is
+     * not a count:
+     *   - 0 when the table has no statistics (for example rows added by plain
+     *     INSERTs before DBMS_STATS.GATHER_TABLE_STATS has run);
+     *   - stale after more writes: it is the count at the last statistics run;
+     *   - 0 for a synonym or another schema's table, and for a table whose
+     *     name is mixed or lower case (the name is looked up as UPPER(name)).
      *
-     * Good for dashboard counters where precision isn't critical.
+     * Use it for a rough figure on a large table in your own schema. Use
+     * countDocuments() when the number must be exact.
      *
      * @returns {Promise<number>} Estimated number of rows
      *
@@ -2067,7 +2072,9 @@ class OracleCollection {
      *
      * @param {Object} spec
      *   - startWith: Filter for root nodes (e.g. { manager_id: null })
-     *   - connectBy: How children link to parents (e.g. { prior: "id", to: "manager_id" })
+     *   - connectBy: How children link to parents: child column -> "$PRIOR parentColumn"
+     *     (e.g. { MANAGER_ID: "$PRIOR ID" }). Use the real column names; a value
+     *     without "$PRIOR" is not a hierarchy condition and builds a different query.
      *   - orderSiblings: Sort within each level (e.g. { name: 1 })
      *   - maxLevel: Maximum depth to traverse
      *   - includeLevel: true to add a LEVEL pseudo-column
@@ -2076,8 +2083,8 @@ class OracleCollection {
      *
      * @example
      *   const tree = await employees.connectBy({
-     *     startWith: { manager_id: null },
-     *     connectBy: { prior: "id", to: "manager_id" },
+     *     startWith: { MANAGER_ID: null },
+     *     connectBy: { MANAGER_ID: "$PRIOR ID" },
      *     includeLevel: true,
      *     maxLevel: 5,
      *   });

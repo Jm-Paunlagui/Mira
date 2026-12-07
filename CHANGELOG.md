@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+## [3.1.2] — 2026-12-08
+
+### Fixed
+
+- **`buildAggregateSQL` / `aggregate()` no longer modify the caller's pipeline.** The `$having` pre-scan spliced the `$having` stage out of the array you passed and added a `_having` key to the preceding `$group` stage object, and the adjacent-`$match` merge rewrote the array in place. A `$group` stage object reused in a second pipeline that had no `$having` then carried the first pipeline's HAVING along and returned wrong rows. The builder now works on a copy of the array and of each stage object; the SQL it produces is unchanged.
+
+### Documentation
+
+- `mergeFrom` is documented with its real signature, `mergeFrom(sourceTable, { localField, foreignField }, { whenMatched: { $set } })`. It has no `WHEN NOT MATCHED` branch: unmatched source rows are not inserted and a `whenNotMatched` option is ignored. The old README example (one options object) threw before sending any SQL.
+- The `connectBy` JSDoc example now uses the form that works, `{ MANAGER_ID: "$PRIOR ID" }` (child column to `"$PRIOR parentColumn"`). The old `{ prior, to }` example failed with `ORA-00904`.
+- `$facet` is documented: it returns `UNION ALL` rows tagged with `facet_name`, not one document, and every facet must return the same number of columns (otherwise `ORA-01789`).
+- The aggregation stage table lists all stages, including `$connectBy`, `$jsonTable`, `$lateralJoin`, `$matchRecognize`, `$facet`, `$replaceRoot` and `$unwind`. `$unwind` is documented as a pass-through today (use `$jsonTable`), and `$replaceRoot` as not usable today.
+- The `$size` header comment names the SQL it emits (`JSON_VALUE(col, '$.size()' RETURNING NUMBER)`), not `JSON_ARRAY_LENGTH`.
+- `estimatedDocumentCount` (README and JSDoc): it reads optimizer statistics, so it can be 0 or stale, and it returns 0 for synonyms and for mixed-case table names. Use `countDocuments` when the number must be exact.
+
 ## [3.1.1] — 2026-11-29
 
 ### Changed

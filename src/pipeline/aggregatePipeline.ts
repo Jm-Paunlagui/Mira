@@ -49,11 +49,12 @@
  *   $ifNull (COALESCE - use first non-null value)
  *   $dateToString (TO_CHAR with format)
  *   $window (analytic/window functions — see windowFunctions.js)
- *   $size (JSON_ARRAY_LENGTH)
+ *   $size (JSON_VALUE(col, '$.size()' RETURNING NUMBER))
  *
  * SPECIAL BEHAVIOR - $having:
  *   $having is NOT a real pipeline stage. A pre-scan detects it and attaches
- *   it to the preceding $group's _having property. This is because Oracle
+ *   it to the preceding $group's _having property (on a copy of the stage;
+ *   the caller's pipeline is never modified). This is because Oracle
  *   requires HAVING to be in the same query as GROUP BY.
  *
  * KEY FUNCTIONS:
@@ -135,6 +136,11 @@ function buildAggregateSQL(tableName: string, pipeline: Array<any>, db: Record<s
   let lastSort: { idx: number; orderBy: string } | null = null;
   // Output columns holding a JSON array from $push / $addToSet / $percentile with a list of p.
   const arrays: Record<string, "array" | "set"> = {};
+
+  // Work on a copy: the pre-scans below splice stages and set `_having`, and the
+  // caller's array and stage objects must come back unchanged (a stage object
+  // reused in another pipeline must not carry a HAVING along).
+  pipeline = pipeline.map((stage) => (stage !== null && typeof stage === "object" ? { ...stage } : stage));
 
   // Pre-scan for $having — attach to preceding $group
   for (let i = 0; i < pipeline.length; i++) {
