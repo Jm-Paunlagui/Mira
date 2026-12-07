@@ -309,10 +309,22 @@ describe("unit: aggregate pipeline", () => {
 
   it("$count, $unwind, $replaceRoot (field and root)", () => {
     expect(agg([{ $count: "total" }]).sql).toBe('SELECT COUNT(*) AS "TOTAL" FROM "T"');
-    expect(agg([{ $unwind: "$tags" }]).sql).toBe('SELECT * FROM "T"');
+    expect(() => agg([{ $unwind: "$tags" }])).toThrow(/\$unwind is not supported/);
     expect(() => agg([{ $replaceRoot: { newRoot: "$doc" } }])).toThrow(/\$replaceRoot .* is not supported/);
     expect(agg([{ $replaceRoot: { newRoot: "$" } }]).sql).toBe('SELECT * FROM "T"');
-    expect(agg([{ $replaceRoot: { newRoot: { a: 1 } } }]).sql).toBe('SELECT * FROM "T"');
+    expect(() => agg([{ $replaceRoot: { newRoot: { a: 1 } } }])).toThrow(/only "\$"/);
+  });
+
+  it("M-05: $unwind throws TypeError pointing to $jsonTable (top level, $facet branch, $lookup pipeline)", () => {
+    const cases = [
+      [{ $unwind: "$tags" }],
+      [{ $facet: { f: [{ $unwind: "$tags" }] } }],
+      [{ $lookup: { from: "O", pipeline: [{ $unwind: "$tags" }], localField: "A", foreignField: "B" } }],
+    ];
+    for (const p of cases) {
+      expect(() => agg(p)).toThrow(TypeError);
+      expect(() => agg(p)).toThrow(/\$unwind is not supported.*\$jsonTable/);
+    }
   });
 
   it("M-17: $replaceRoot { newRoot: \"$col\" } throws when col is not the current source", () => {
@@ -329,11 +341,18 @@ describe("unit: aggregate pipeline", () => {
     }
   });
 
-  it("M-17: behaviour lock: newRoot naming the current source, \"$\", and non-$ values build unchanged", () => {
+  it("M-17: behaviour lock: newRoot naming the current source and \"$\" build unchanged", () => {
     expect(agg([{ $replaceRoot: { newRoot: "$T" } }]).sql).toBe('SELECT "T".* FROM "T"');
     expect(agg([{ $match: { A: 1 } }, { $replaceRoot: { newRoot: "$stage_0" } }]).sql).toEndWith('SELECT "stage_0".* FROM "stage_0"');
     expect(agg([{ $replaceRoot: { newRoot: "$" } }]).sql).toBe('SELECT * FROM "T"');
-    expect(agg([{ $replaceRoot: { newRoot: { a: 1 } } }]).sql).toBe('SELECT * FROM "T"');
+  });
+
+  it("M-17c: a newRoot that is not \"$\" or \"$<current source>\" throws", () => {
+    for (const root of [{ a: 1 }, { x: "$A" }, "abc", 5, null]) {
+      expect(() => agg([{ $replaceRoot: { newRoot: root } }])).toThrow(TypeError);
+      expect(() => agg([{ $replaceRoot: { newRoot: root } }])).toThrow(/only "\$"/);
+    }
+    expect(() => agg([{ $replaceRoot: {} }])).toThrow(/only "\$"/);
   });
 
   it("SECURITY: $replaceRoot newRoot carrying SQL is refused, not spliced", () => {
@@ -368,23 +387,74 @@ describe("unit: aggregate pipeline", () => {
     }
   });
 
-  it("M-18: behaviour lock (deferred to 3.2.0): array _id with an accumulator and null _id still build", () => {
+  it("M-18b: an array _id holding a \"$COL\" throws, with or without accumulators", () => {
+    const cases: unknown[][] = [
+      [{ $group: { _id: ["$R"], t: { $sum: "$A" } } }],
+      [{ $group: { _id: ["$R", "$P"], t: { $sum: "$A" } } }],
+      [{ $group: { _id: [1, "$R"] } }],
+      [{ $facet: { x: [{ $group: { _id: ["$R"], t: { $sum: "$A" } } }] } }],
+    ];
+    for (const c of cases) {
+      expect(() => agg(c)).toThrow(TypeError);
+      expect(() => agg(c)).toThrow(/array _id is not supported/);
+    }
+  });
+
+  it("M-18b: behaviour lock: an array _id of literals with an accumulator and null _id still build", () => {
     expect(agg([{ $group: { _id: [1], t: { $sum: "$A" } } }]).sql).toBe('SELECT SUM("A") AS "T" FROM "T"');
     expect(agg([{ $group: { _id: null, n: { $count: "*" } } }]).sql).toBe('SELECT COUNT(*) AS "N" FROM "T"');
   });
 
-  it("$having attaches to the preceding $group; every operator; unknown op → '='; scalar cond ignored", () => {
+  it("$having attaches to the preceding $group; every operator; scalar cond ignored", () => {
     const { sql, binds } = agg([
       { $group: { _id: "$R", total: { $sum: "$A" } } },
-      { $having: { total: { $gt: 1, $gte: 2, $lt: 3, $lte: 4, $eq: 5, $ne: 6, $weird: 7 }, OTHER: { $gt: 0 }, SKIP: 3 } },
+      { $having: { total: { $gt: 1, $gte: 2, $lt: 3, $lte: 4, $eq: 5, $ne: 6 }, OTHER: { $gt: 0 }, SKIP: 3 } },
     ]);
     expect(sql).toContain('HAVING SUM("A") > :having_0 AND SUM("A") >= :having_1 AND SUM("A") < :having_2');
-    expect(sql).toContain('SUM("A") = :having_6');
-    expect(sql).toContain('"OTHER" > :having_7');
-    expect(Object.keys(binds)).toHaveLength(8);
+    expect(sql).toContain('"OTHER" > :having_6');
+    expect(Object.keys(binds)).toHaveLength(7);
     expect(agg([{ $group: { _id: "$R" } }, { $having: { X: 1 } }]).sql).not.toContain("HAVING");
     // $having not after a $group cannot be attached → refused
     expect(() => agg([{ $having: { X: { $gt: 1 } } }])).toThrow(/\$having must directly follow a \$group/);
+  });
+
+  it("M-13: $having with an unknown operator throws TypeError", () => {
+    for (const op of ["$weird", "$gtee", "$in", "constructor"]) {
+      const p = [{ $group: { _id: "$R", total: { $sum: "$A" } } }, { $having: { total: { [op]: 1 } } }];
+      expect(() => agg(p)).toThrow(TypeError);
+      expect(() => agg(p)).toThrow(/\$having\.total: unsupported operator/);
+    }
+  });
+
+  it("M-13: an unknown condition operator throws in $cond, $switch, $matchRecognize define and a recursive while", () => {
+    const cond = { $project: { X: { $cond: { if: { A: { $weird: 1 } }, then: 1, else: 0 } } } };
+    const sw = { $project: { X: { $switch: { branches: [{ case: { A: { $gtee: 1 } }, then: 1 }], default: 0 } } } };
+    const mr = { $matchRecognize: { orderBy: { D: 1 }, pattern: "A B*", define: { A: true, B: { X: { $weird: 1 } } } } };
+    for (const stage of [cond, sw, mr]) {
+      expect(() => agg([stage])).toThrow(TypeError);
+      expect(() => agg([stage])).toThrow(/Unsupported condition operator/);
+    }
+    const rec = withRecursiveCTE(db, "org", { anchor: c.find({}), recursive: { collection: "T_U", joinOn: {}, while: { LVL: { $weird: 3 } } } });
+    expect(() => rec._buildSQL(["ID"])).toThrow(TypeError);
+    expect(() => rec._buildSQL(["ID"])).toThrow(/Unsupported condition operator/);
+  });
+
+  it("M-13: a condition with several columns or operators throws", () => {
+    const wrap = (cnd: unknown) => [{ $project: { X: { $cond: { if: cnd, then: 1, else: 0 } } } }];
+    for (const cnd of [{ A: { $gt: 1 }, B: { $lt: 5 } }, { A: { $gt: 1, $lt: 5 } }, { A: 1, B: 2 }]) {
+      expect(() => agg(wrap(cnd))).toThrow(TypeError);
+      expect(() => agg(wrap(cnd))).toThrow(/one column and one operator/);
+    }
+    const sw = [{ $project: { X: { $switch: { branches: [{ case: { A: { $gt: 1, $lt: 5 } }, then: 1 }], default: 0 } } } }];
+    expect(() => agg(sw)).toThrow(/one column and one operator/);
+  });
+
+  it("M-13: behaviour lock: single conditions, expression form and multi-operator $having are unchanged", () => {
+    const wrap = (cnd: unknown) => agg([{ $project: { X: { $cond: { if: cnd, then: 1, else: 0 } } } }]).sql;
+    expect(wrap({ A: { $gte: 10 } })).toContain('CASE WHEN "A" >= :cond_0');
+    expect(wrap({ $gt: ["$A", 1] })).toContain('CASE WHEN "A" > :agg_');
+    expect(wrap({ $and: [{ A: { $gt: 1 } }, { B: { $lt: 2 } }] })).toContain('("A" > :cond_0 AND "B" < :cond_1)');
+    expect(agg([{ $group: { _id: "$R", t: { $sum: "$A" } } }, { $having: { t: { $gt: 1, $lt: 9 } } }]).sql).toContain('HAVING SUM("A") > :having_0 AND SUM("A") < :having_1');
   });
 
   it("the caller's pipeline is not modified, and a reused $group stage does not carry a HAVING into another pipeline", () => {
@@ -445,7 +515,6 @@ describe("unit: aggregate pipeline", () => {
           cnd: { $cond: { if: { A: { $gte: 10 } }, then: "VIP", else: "$B" } },
           cnd2: { $cond: { if: { $A: 5 }, then: 1, else: 0 } },
           cnd3: { $cond: { if: "nope", then: 1, else: 0 } },
-          cnd4: { $cond: { if: { A: { $weird: 1 } }, then: 1, else: 0 } },
           inl: { $ifNull: ["$N", "anon"] }, inl1: { $ifNull: "$N" },
           sz: { $size: "$ARR" },
           w: { $window: { fn: "ROW_NUMBER" } },
@@ -546,6 +615,19 @@ describe("unit: aggregate pipeline", () => {
     expect(cb.sql).toContain('START WITH "A" = :cb2_where_A_0');
     expect(cb.sql).toContain('"ROOT_ID" = :');
     expect(cb.binds).toMatchObject({ where_A_0: 1, cb2_where_A_0: 2 });
+  });
+
+  it("M-02: connectBy with no \"$PRIOR\" value throws TypeError", async () => {
+    for (const spec of [{ MANAGER_ID: "ID" }, { prior: "id", to: "manager_id" }, {}]) {
+      expect(() => buildConnectBy("E", { connectBy: spec } as never)).toThrow(TypeError);
+      expect(() => buildConnectBy("E", { connectBy: spec } as never)).toThrow(/at least one "\$PRIOR parentColumn"/);
+    }
+    expect(() => agg([{ $connectBy: { connectBy: { M: "P" } } }])).toThrow(/at least one "\$PRIOR parentColumn"/);
+    await expect(c.connectBy({ connectBy: { M: "P" } } as never)).rejects.toThrow(TypeError);
+  });
+
+  it("M-02: behaviour lock: $PRIOR and mixed specs build unchanged", () => {
+    expect(buildConnectBy("E", { connectBy: { M: "$PRIOR ID", D: "X" } } as never).sql).toContain('CONNECT BY NOCYCLE PRIOR "ID" = "M" AND "D" = "X"');
   });
 
   it("connectBy: root (one or several), leaf and cycle flags, chosen path column", () => {
@@ -728,6 +810,31 @@ describe("unit: joins", () => {
     expect(j({ joinType: null })).toContain("LEFT OUTER JOIN");
   });
 
+  const agg = (p: unknown[]) => buildAggregateSQL("T", p as never, {});
+
+  it("M-11: $lookup self after another stage, or on another collection, throws", () => {
+    const self = { from: "T", localField: "ID", foreignField: "MGR", joinType: "self" };
+    for (const p of [[{ $match: { A: 1 } }, { $lookup: self }], [{ $lookup: { ...self, from: "EMP" } }]]) {
+      expect(() => agg(p)).toThrow(TypeError);
+      expect(() => agg(p)).toThrow(/joinType "self"/);
+    }
+  });
+
+  it("M-11: cross / natural with select throws", () => {
+    for (const joinType of ["cross", "natural"]) {
+      expect(() => j({ joinType, select: ["NAME"] })).toThrow(TypeError);
+      expect(() => j({ joinType, select: ["NAME"] })).toThrow(/does not apply select/);
+      expect(() => agg([{ $lookup: { from: "C", localField: "A", foreignField: "B", joinType, select: ["NAME"] } }])).toThrow(/does not apply select/);
+    }
+  });
+
+  it("M-11: behaviour lock: self as the first stage, SELF, self with on[], cross with empty select", () => {
+    expect(buildAggregateSQL("EMP", [{ $lookup: { from: "EMP", localField: "ID", foreignField: "MGR", joinType: "self" } }] as never, {}).sql).toBe('SELECT t1.*, t2.* FROM "EMP" t1 INNER JOIN "EMP" t2 ON t1."MGR" = t2."ID"');
+    expect(agg([{ $match: { A: 1 } }, { $lookup: { from: "T", localField: "ID", foreignField: "MGR", as: "m", joinType: "SELF" } }]).sql).toContain('INNER JOIN "T" "m" ON "stage_0"."ID" = "m"."MGR"');
+    expect(agg([{ $match: { A: 1 } }, { $lookup: { from: "T", as: "m", joinType: "self", on: [{ localField: "MGR", foreignField: "ID" }] } }]).sql).toContain('ON "stage_0"."MGR" = "m"."ID"');
+    expect(j({ joinType: "cross", select: [] })).toBe('SELECT O.*, "C".* FROM O CROSS JOIN "C" "C"');
+  });
+
   it("multi-condition `on` and `select` (ORA-00918 guard)", () => {
     expect(j({ as: "c", on: [{ localField: "A", foreignField: "B" }, { localField: "C", foreignField: "D" }] })).toBe(
       'SELECT O.*, "c".* FROM O LEFT OUTER JOIN "C" "c" ON O."A" = "c"."B" AND O."C" = "c"."D"',
@@ -750,7 +857,7 @@ describe("unit: Oracle advanced", () => {
       `SELECT SYS_CONNECT_BY_PATH("MGR_NAME", '/') AS "PATH", "E".* FROM "E" START WITH "ID" = :where_ID_0 CONNECT BY NOCYCLE PRIOR "NAME" = "MGR_NAME" AND LEVEL <= 3 ORDER SIBLINGS BY "NAME" ASC, "ID" DESC`,
     );
     expect(full.binds).toEqual({ where_ID_0: 1 });
-    expect(buildConnectBy("E", { connectBy: { A: "B" }, includePath: true } as never).sql).toBe(`SELECT SYS_CONNECT_BY_PATH("NAME", '/') AS "PATH", "E".* FROM "E" CONNECT BY NOCYCLE "A" = "B"`);
+    expect(buildConnectBy("E", { connectBy: { A: "$PRIOR B" }, includePath: true } as never).sql).toBe(`SELECT SYS_CONNECT_BY_PATH("NAME", '/') AS "PATH", "E".* FROM "E" CONNECT BY NOCYCLE PRIOR "B" = "A"`);
     expect(buildConnectBy("E", { connectBy: null, includePath: true } as never).sql).toBe(`SELECT SYS_CONNECT_BY_PATH("NAME", '/') AS "PATH", "E".* FROM "E"`);
   });
 
@@ -833,12 +940,39 @@ describe("unit: QueryBuilder SQL (no execution)", () => {
       expect(() => c.find({}).forUpdate(bad as never)).toThrow(TypeError);
   });
 
+  it("M-08: a projection $subquery fn outside count/sum/avg/min/max throws", () => {
+    for (const fn of ["nope", "median", "SUM", "constructor", 5]) {
+      const qb = c.find({}).project({ X: { $subquery: { collection: "O", fn, field: "A" } } } as never);
+      expect(() => qb._buildSQL()).toThrow(TypeError);
+      expect(() => qb._buildSQL()).toThrow(/is not supported/);
+    }
+  });
+
+  it("M-20: a $subquery written in the other place's shape throws", () => {
+    for (const key of [{ aggregate: "$avg" }, { where: { A: "$outer.A" } }]) {
+      const qb = c.find({}).project({ X: { $subquery: { collection: "O", field: "A", ...key } } } as never);
+      expect(() => qb._buildSQL()).toThrow(TypeError);
+      expect(() => qb._buildSQL()).toThrow(/belongs to the filter form/);
+    }
+    const sub = { collection: "E", fn: "avg", field: "S" };
+    expect(() => parseFilter({ S: { $gt: { $subquery: sub } } })).toThrow(/\$subquery\.fn belongs to the projection form/);
+    expect(() => parseFilter({ S: { $gt: { $subquery: { collection: "E", aggregate: "$avg", field: "S", filter: { D: "$D" } } } } })).toThrow(TypeError);
+    expect(() => parseFilter({ S: { $gt: { $subquery: { collection: "E", aggregate: "$avg", field: "S", filter: { D: "$D" } } } } })).toThrow(/\$subquery\.filter belongs to the projection form/);
+  });
+
+  it("M-08/M-20: behaviour lock: count in any case, aggregate $count, omitted fn and max build unchanged", () => {
+    const sqlOf = (sub: Record<string, unknown>) => c.find({}).project({ X: { $subquery: sub } } as never)._buildSQL().sql;
+    for (const sub of [{ collection: "O", fn: "COUNT" }, { collection: "O", fn: "Count" }, { collection: "O" }, { collection: "O", aggregate: "$count" }, { collection: "O", aggregate: "COUNT", where: {} }])
+      expect(sqlOf(sub)).toContain('(SELECT COUNT(*) FROM "O") AS "X"');
+    expect(sqlOf({ collection: "O", fn: "max", field: "A" })).toContain('(SELECT MAX("A") FROM "O")');
+  });
+
   it("subquery projection: correlated, literal-bound, every fn, no filter", async () => {
     const qb = c.find({ S: "a" }).project({
       NAME: 1,
       CNT: { $subquery: { collection: "O", fn: "count", filter: { UID: "$ID", ST: "x" } } },
       TOT: { $subquery: { collection: "O", fn: "sum", field: "AMT" } },
-      DFL: { $subquery: { collection: "O", fn: "nope" } },
+      DFL: { $subquery: { collection: "O" } },
       IGNORED: "x" as never,
     });
     const { sql, binds } = qb._buildSQL();
@@ -903,7 +1037,7 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
       expect(withCTE(db, defs).from("A").join({ from: "B", localField: "I", foreignField: "U", joinType: t })._buildSQL().sql).toContain(sql);
   });
 
-  it("withRecursiveCTE: with column list, and every anchor-rewrite branch without one", () => {
+  it("withRecursiveCTE: column list, and anchors rewritten with one", () => {
     const anchor = c.find({ MGR: null });
     const r = withRecursiveCTE(db, "org", { anchor, recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } }).sort({ LVL: 1, N: -1 }).skip(1).limit(5);
     const withCols = r._buildSQL(["ID", "MGR"]).sql;
@@ -911,11 +1045,9 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     expect(withCols).toContain('SELECT t0."ID", t0."MGR", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL');
     expect(withCols).toContain('SELECT e."ID", e."MGR", o."LVL" + 1 AS "LVL" FROM "T_U" e JOIN "org" o ON e."MGR" = o."ID"');
     expect(withCols).toContain('ORDER BY "LVL" ASC, "N" DESC OFFSET 1 ROWS FETCH FIRST 5 ROWS ONLY');
-    expect(r._buildSQL().sql).toContain('SELECT t0.*, 1 AS "LVL" FROM');
+    expect(() => r._buildSQL()).toThrow(/Found no columns for the anchor table T_U/);
     const dotStar = { tableName: "T_U", _buildSQL: () => ({ sql: "SELECT t0.* FROM X t0", binds: {} }) };
-    expect(withRecursiveCTE(db, "org", { anchor: dotStar as never, recursive: { collection: "X", joinOn: { M: "$org.ID" } } })._buildSQL().sql).toContain('SELECT t0.*, 1 AS "LVL" FROM X');
-    const cols = c.find({}).project({ ID: 1 });
-    expect(withRecursiveCTE(db, "org", { anchor: cols, recursive: { collection: "T_U", joinOn: { M: "$org.ID" } } })._buildSQL().sql).toContain('SELECT "ID" , 1 AS "LVL" FROM');
+    expect(withRecursiveCTE(db, "org", { anchor: dotStar as never, recursive: { collection: "X", joinOn: { M: "$org.ID" } } })._buildSQL(["ID"]).sql).toContain('SELECT t0."ID", 1 AS "LVL" FROM X');
   });
 
   it("set operations: UNION / UNION ALL / INTERSECT / MINUS, bind remapping, sort/skip/limit", () => {
@@ -933,6 +1065,34 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
   it("set operations refuse mismatched projections", () => {
     expect(() => OracleCollection.union(c.find({}).project({ A: 1 }), c.find({}).project({ A: 1, B: 1 }))).toThrow();
     expect(() => OracleCollection.union(c.find({}).project({ A: 1 }), c.find({}).project({ B: 1 }))).not.toThrow();
+  });
+
+  it("M-09: the set-operation column check counts $subquery columns", () => {
+    const sub = { $subquery: { collection: "O", fn: "count" } };
+    const two = () => c.find({}).project({ A: 1, B: 1 });
+    expect(() => OracleCollection.union(c.find({}).project({ A: 1, S: sub } as never), two())).not.toThrow();
+    expect(() => OracleCollection.union(c.find({}).project({ A: 1, S: sub } as never), c.find({}).project({ A: 1 }))).toThrow(/Column counts differ/);
+  });
+
+  it("M-09/M-21: a SetResultBuilder operand throws TypeError in either position", () => {
+    const q = (n: number) => c.find({ A: n }).project({ A: 1 });
+    const inner = () => OracleCollection.union(q(2), q(3));
+    for (const make of [() => OracleCollection.union(q(1), inner()), () => OracleCollection.union(inner(), q(1)), () => OracleCollection.minus(inner(), inner())]) {
+      expect(make).toThrow(TypeError);
+      expect(make).toThrow(/Nested set operations are not supported/);
+    }
+  });
+
+  it("M-09: behaviour lock: SELECT *, exclusion, include() and non-$subquery objects next to a $subquery", () => {
+    const two = () => c.find({}).project({ A: 1, B: 1 });
+    const sub = { $subquery: { collection: "O", fn: "count" } };
+    expect(() => OracleCollection.union(c.find({}), c.find({}).project({ A: 1 }))).not.toThrow();
+    expect(() => OracleCollection.union(c.find({}).project({ P: 0 }), two())).not.toThrow();
+    const inc = c.find({}).project({ A: 1 });
+    inc._includes.push({ name: "x", spec: {} as never, options: {} as never });
+    expect(() => OracleCollection.union(inc, two())).not.toThrow();
+    expect(() => OracleCollection.union(c.find({}).project({ A: 1, S: sub, Z: {} } as never), two())).not.toThrow();
+    expect(() => OracleCollection.union(c.find({}).project({ A: true } as never), c.find({}).project({ A: 1 }))).not.toThrow();
   });
 
   it("SECURITY: set-operation skip/limit are numeric (no SQL splicing)", () => {

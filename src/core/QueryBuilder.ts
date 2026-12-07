@@ -78,6 +78,9 @@ interface ProjectionSubquery {
     /** Column SUM/AVG/MIN/MAX apply to (required for those fns). */
     field?: string;
     filter?: Record<string, unknown>;
+    /** The filter form's keys; here they would be ignored, so they are refused (see project()). */
+    aggregate?: unknown;
+    where?: unknown;
 }
 
 /** Lock options accepted by {@link QueryBuilder.forUpdate}. */
@@ -318,6 +321,8 @@ class QueryBuilder {
      *
      * Supports subquery projections for computed columns:
      *   { orderCount: { $subquery: { collection: "orders", fn: "count", filter: { user_id: "$id" } } } }
+     * fn is count (default, any case) | sum | avg | min | max (lower case); anything else throws,
+     * as do the filter form's aggregate / where keys (use fn / filter here).
      *
      * @param {Object} projectionSpec - Columns to include (1) or exclude (0)
      * @returns {QueryBuilder} this (for chaining)
@@ -399,9 +404,14 @@ class QueryBuilder {
                         min: "MIN",
                         max: "MAX",
                     };
-                    const aggFn = fnMap[sub.fn as keyof typeof fnMap];
-                    // SUM/AVG/MIN/MAX need a column ("SELECT SUM FROM …" is invalid SQL);
-                    // count (and the historical fallback for unknown fns) is COUNT(*).
+                    // The filter form's keys do nothing here: aggregate "$count" / "COUNT" is the one that is
+                    // right anyway (COUNT(*)); a non-empty where, or any other aggregate, was ignored.
+                    if (sub.aggregate !== undefined && String(sub.aggregate).replace("$", "").toUpperCase() !== "COUNT") throw new TypeError(MSG.SUBQUERY_PROJECTION_SHAPE("aggregate"));
+                    if (sub.where != null && (typeof sub.where !== "object" || Object.keys(sub.where).length > 0)) throw new TypeError(MSG.SUBQUERY_PROJECTION_SHAPE("where"));
+                    const isCount = sub.fn == null || (typeof sub.fn === "string" && sub.fn.toLowerCase() === "count");
+                    const aggFn = !isCount && typeof sub.fn === "string" && Object.hasOwn(fnMap, sub.fn) ? fnMap[sub.fn as keyof typeof fnMap] : undefined;
+                    if (!isCount && !aggFn) throw new TypeError(MSG.SUBQUERY_PROJECTION_FN_UNKNOWN(sub.fn));
+                    // SUM/AVG/MIN/MAX need a column ("SELECT SUM FROM …" is invalid SQL); count is COUNT(*).
                     if (aggFn && !sub.field) throw new Error(MSG.SUBQUERY_FIELD_REQUIRED(sub.fn));
                     const fnExpr = aggFn ? `${aggFn}(${quoteIdentifier(sub.field as string)})` : "COUNT(*)";
 

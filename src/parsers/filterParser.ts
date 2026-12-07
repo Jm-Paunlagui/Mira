@@ -532,6 +532,7 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
  *   - field: The column to SELECT (optional, default "*")
  *   - aggregate: Aggregate function like "$avg", "$sum" (optional)
  *   - where: Filter conditions (supports $outer. references)
+ *   fn / filter belong to the projection form of $subquery and throw a TypeError here.
  * @param {Object} binds - Bind variable accumulator (mutated)
  * @param {string} outerAlias - The alias of the outer table (usually "t0")
  * @param {Object} counter - Per-call bind counter
@@ -547,6 +548,10 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
  *   // → '(SELECT AVG("salary") FROM "employees" WHERE "dept_id" = t0."dept_id")'
  */
 function _buildCorrelatedSubquery(field: string, spec: Record<string, any>, binds: Record<string, unknown>, outerAlias: string | null | undefined, counter: Record<string, any>): string {
+  // The projection form's keys are ignored here: fn without aggregate gives a multi-row
+  // subquery, and a filter leaves it uncorrelated.
+  if (spec.aggregate === undefined && spec.fn !== undefined) throw new TypeError(MSG.SUBQUERY_FILTER_SHAPE("fn"));
+  if (spec.filter != null && (typeof spec.filter !== "object" || Object.keys(spec.filter).length > 0)) throw new TypeError(MSG.SUBQUERY_FILTER_SHAPE("filter"));
   const collection = quoteIdentifier(spec.collection);
   const aggFn = spec.aggregate
     ? String(spec.aggregate).replace("$", "").toUpperCase()

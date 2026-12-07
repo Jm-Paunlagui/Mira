@@ -169,6 +169,16 @@ describe("integration: CTEs and set operations", () => {
   });
 });
 
+describe("integration: set operations with a scalar-subquery column", () => {
+  it("M-09: a scalar-subquery column counts as a column: a 2-vs-2 union runs", async () => {
+    const rows = await OracleCollection.union(
+      emp.find({}).project({ ID: 1, N: { $subquery: { collection: E, fn: "count" } } } as never),
+      emp.find({}).project({ ID: 1, SALARY: 1 }),
+    ).toArray();
+    expect(rows.length).toBeGreaterThan(0);
+  });
+});
+
 describe("integration: transactions", () => {
   it("commit on success, rollback on throw", async () => {
     await tx.withTransaction(async (s) => {
