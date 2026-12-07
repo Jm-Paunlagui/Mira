@@ -35,7 +35,7 @@
  *   $merge       → MERGE INTO another table
  *   $bucket      → Group values into ranges (CASE WHEN)
  *   $facet       → Run multiple pipelines in parallel and combine results
- *   $replaceRoot → Change the document root
+ *   $replaceRoot → pass-through; { newRoot: "$col" } throws (no embedded documents in Oracle)
  *   $unwind      → (Basic support — passthrough for Oracle)
  *   $having      → (Pseudo-stage — attached to preceding $group)
  *
@@ -49,11 +49,12 @@
  *   $ifNull (COALESCE - use first non-null value)
  *   $dateToString (TO_CHAR with format)
  *   $window (analytic/window functions — see windowFunctions.js)
- *   $size (JSON_ARRAY_LENGTH)
+ *   $size (JSON_VALUE(col, '$.size()' RETURNING NUMBER))
  *
  * SPECIAL BEHAVIOR - $having:
  *   $having is NOT a real pipeline stage. A pre-scan detects it and attaches
- *   it to the preceding $group's _having property. This is because Oracle
+ *   it to the preceding $group's _having property (on a copy of the stage;
+ *   the caller's pipeline is never modified). This is because Oracle
  *   requires HAVING to be in the same query as GROUP BY.
  *
  * KEY FUNCTIONS:
@@ -135,6 +136,11 @@ function buildAggregateSQL(tableName: string, pipeline: Array<any>, db: Record<s
   let lastSort: { idx: number; orderBy: string } | null = null;
   // Output columns holding a JSON array from $push / $addToSet / $percentile with a list of p.
   const arrays: Record<string, "array" | "set"> = {};
+
+  // Work on a copy: the pre-scans below splice stages and set `_having`, and the
+  // caller's array and stage objects must come back unchanged (a stage object
+  // reused in another pipeline must not carry a HAVING along).
+  pipeline = pipeline.map((stage) => (stage !== null && typeof stage === "object" ? { ...stage } : stage));
 
   // Pre-scan for $having — attach to preceding $group
   for (let i = 0; i < pipeline.length; i++) {
@@ -433,6 +439,7 @@ function buildAggregateSQL(tableName: string, pipeline: Array<any>, db: Record<s
             ? newRoot.substring(1)
             : null;
         if (fieldName) {
+          if (quoteIdentifier(fieldName) !== prevSource) throw new TypeError(MSG.PIPELINE_REPLACE_ROOT_UNSUPPORTED(newRoot));
           ctes.push({
             alias: stageAlias,
             sql: `SELECT ${quoteIdentifier(fieldName)}.* FROM ${prevSource}`,
@@ -528,6 +535,7 @@ function _addComputedAliases(spec: Record<string, any>, aliases: Set<string>): v
  * @param {Object} [having] - Optional HAVING conditions
  * @param {Object} counter - Bind variable counter
  * @returns {{ sql: string, binds: Object }}
+ * No columns (array `_id`, or `_id` null/{} without accumulators) → TypeError.
  */
 function _buildGroup(group: Record<string, DslSpec>, source: string, having: Record<string, DslSpec>, counter: Counter): { sql: string; binds: Record<string, unknown>; } {
   const binds: Record<string, unknown> = {};
@@ -597,6 +605,8 @@ function _buildGroup(group: Record<string, DslSpec>, source: string, having: Rec
     aliasToExpr[alias] = aggSql;
     selectParts.push(`${aggSql} AS ${quoteIdentifier(alias.toUpperCase())}`);
   }
+
+  if (selectParts.length === 0) throw new TypeError(MSG.PIPELINE_GROUP_NO_COLUMNS);
 
   let sql = `SELECT ${selectParts.join(", ")} FROM ${source}`;
   if (groupByParts.length > 0) {

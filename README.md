@@ -683,7 +683,16 @@ await users.deleteMany({ status: "banned" });
 ```js
 const total = await users.countDocuments({}); // count all
 const active = await users.countDocuments({ status: "active" }); // count with filter
+const approx = await users.estimatedDocumentCount(); // optimizer statistics, no table scan
 ```
+
+`countDocuments` runs `SELECT COUNT(*)` and is always exact. `estimatedDocumentCount` does **not** count: it reads `NUM_ROWS` from `USER_TABLES`, the optimizer statistics. That makes it instant on a big table, but:
+
+- It returns **0** for a table with no statistics, even if the table has rows. A table that has just been loaded with ordinary `INSERT`s has none until `DBMS_STATS.GATHER_TABLE_STATS` runs (or Oracle's automatic job does).
+- It is **stale** after more rows are written: it reports the count from the last statistics run.
+- It looks the table up by `UPPER(name)` in `USER_TABLES`, so it returns **0** for a **synonym** (or a table in another schema) and for a table created with a **mixed-case or lower-case quoted name**.
+
+Use it only for a rough dashboard figure on a large table in your own schema. Use `countDocuments` when the number must be right, when you filter, or for any of the cases above.
 
 ### Drop a Table
 
@@ -938,6 +947,13 @@ const report = await orders.aggregate([
 | `$out`       | `INSERT INTO ... SELECT`  | Write results to another table          |
 | `$merge`     | `MERGE INTO`              | Upsert results into another table       |
 | `$bucket`    | `CASE WHEN` ranges        | Group values into defined ranges        |
+| `$connectBy` | `CONNECT BY`              | Walk a tree as a stage (see [CONNECT BY](#connect-by-oracle-hierarchical-queries)) |
+| `$jsonTable` | `JSON_TABLE`              | One row per element of a JSON array column (see [JSON Columns](#json-columns-21)) |
+| `$lateralJoin` | `LATERAL` / `OUTER APPLY` | Join a per-row subquery (see [Joins and Trees Inside the Pipeline](#joins-and-trees-inside-the-pipeline)) |
+| `$matchRecognize` | `MATCH_RECOGNIZE`    | Find runs of rows that match a pattern (see [Row Pattern Matching](#row-pattern-matching-match_recognize)) |
+| `$facet`     | `UNION ALL` of sub-pipelines | Run several pipelines over the same rows; rows come back tagged with `facet_name` (see [`$facet`](#facet-several-pipelines-one-result)) |
+| `$replaceRoot` | none (no effect)        | **Pass-through.** `{ newRoot: "$col" }` throws a `TypeError` (a column cannot become the row in Oracle: use `$project`, or `$jsonTable` for a JSON array). Any other `newRoot` passes the rows through unchanged |
+| `$unwind`    | none (no effect)          | **Pass-through today.** It returns the rows as they are, with no error, and does not split arrays into rows. Use `$jsonTable` to get one row per array element |
 
 ### Aggregate Expressions
 
@@ -1166,14 +1182,17 @@ await employees.merge(
     },
 );
 
-// Merge from another table
-await employees.mergeFrom({
-    sourceTable: "temp_employees",
-    on: { id: "$src.id" },
-    whenMatched: { $set: { salary: "$src.salary" } },
-    whenNotMatched: "insert",
-});
+// Merge from another table: mergeFrom(sourceTable, { localField, foreignField }, options)
+// "$src.COL" copies a column from the source row. Table and column names are
+// quoted exactly as written, so use the case the table was created with (usually upper case).
+await employees.mergeFrom(
+    "TEMP_EMPLOYEES",
+    { localField: "ID", foreignField: "ID" },
+    { whenMatched: { $set: { SALARY: "$src.SALARY" } } },
+);
 ```
+
+> **`mergeFrom` only updates.** It runs `MERGE INTO … USING <source> ON (…) WHEN MATCHED THEN UPDATE SET …` and has no `WHEN NOT MATCHED` branch. Source rows with no match in the target are **not** inserted, and a `whenNotMatched: "insert"` option is silently ignored (the option type has no such key). A call with no `whenMatched.$set` sends a `MERGE` with no `WHEN` clause, which Oracle refuses (`ORA-00905: missing keyword`). To insert missing rows, insert them yourself (`insertFromQuery`, `insertMany`), or use `merge()` for one document, which does support `whenNotMatched: "insert"`. The first argument is a table name string; passing one options object (`{ sourceTable, on, … }`) throws a `TypeError` before any SQL is sent.
 
 ### Set Operations (UNION, INTERSECT, MINUS)
 
@@ -1489,6 +1508,27 @@ await employees.aggregate([
 ```
 
 A `$lookup` or `$facet` pipeline can have several stages and come after other stages: its steps are written into the outer `WITH` (Oracle refuses a `WITH` nested inside another, ORA-32034). `$merge` / `$out` are not allowed inside them.
+
+### `$facet`: several pipelines, one result
+
+`$facet` does not return one document holding an array per facet, as MongoDB does. Each facet runs over the same input rows, and the results are joined with `UNION ALL`. Every row gets an extra `facet_name` column that holds the facet's key.
+
+```js
+const rows = await orders.aggregate([
+    {
+        $facet: {
+            totals: [{ $group: { _id: "$REGION", n: { $count: "*" } } }],
+            first: [{ $project: { REGION: 1, N: 1 } }, { $limit: 2 }],
+        },
+    },
+]);
+// [{ facet_name: "totals", REGION: "N", N: 1 }, { facet_name: "first", REGION: "N", N: 1 }, ...]
+// Split by facet in JS:  rows.filter((r) => r.facet_name === "totals")
+```
+
+- **Column names come from the first facet.** `UNION ALL` takes its names from the first branch, so a column of a later facet is returned under the first facet's name for that position (a `STATUS` value in the second facet shows up as `REGION` if `REGION` is the first facet's column there).
+- **Every facet must produce the same number of columns**, in the same order and with compatible types (a `UNION ALL` rule). Mira does not check this when it builds the statement; Oracle refuses a mismatch with `ORA-01789: query block has incorrect number of result columns`. Mira counts nothing itself: two facets with the same number of columns but different meanings are combined without any error.
+- Give the facets the same `$project` shape, or shape them to match (for example `{ $group: { _id: "$REGION", n: { $count: "*" } } }` against `{ $project: { REGION: 1, N: 1 } }`).
 
 ### Row Pattern Matching (MATCH_RECOGNIZE)
 

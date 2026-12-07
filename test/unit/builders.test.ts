@@ -310,9 +310,34 @@ describe("unit: aggregate pipeline", () => {
   it("$count, $unwind, $replaceRoot (field and root)", () => {
     expect(agg([{ $count: "total" }]).sql).toBe('SELECT COUNT(*) AS "TOTAL" FROM "T"');
     expect(agg([{ $unwind: "$tags" }]).sql).toBe('SELECT * FROM "T"');
-    expect(agg([{ $replaceRoot: { newRoot: "$doc" } }]).sql).toBe('SELECT "doc".* FROM "T"');
+    expect(() => agg([{ $replaceRoot: { newRoot: "$doc" } }])).toThrow(/\$replaceRoot .* is not supported/);
     expect(agg([{ $replaceRoot: { newRoot: "$" } }]).sql).toBe('SELECT * FROM "T"');
     expect(agg([{ $replaceRoot: { newRoot: { a: 1 } } }]).sql).toBe('SELECT * FROM "T"');
+  });
+
+  it("M-17: $replaceRoot { newRoot: \"$col\" } throws when col is not the current source", () => {
+    const cases: unknown[][] = [
+      [{ $replaceRoot: { newRoot: "$TAGS" } }],
+      [{ $lookup: { from: "O", localField: "ID", foreignField: "UID", as: "o" } }, { $replaceRoot: { newRoot: "$o" } }],
+      [{ $facet: { x: [{ $replaceRoot: { newRoot: "$Q" } }] } }],
+      [{ $lookup: { from: "O", pipeline: [{ $replaceRoot: { newRoot: "$Q" } }], as: "o" } }],
+      [{ $replaceRoot: { newRoot: "$t" } }],
+    ];
+    for (const c of cases) {
+      expect(() => agg(c)).toThrow(TypeError);
+      expect(() => agg(c)).toThrow(/\$replaceRoot .* is not supported/);
+    }
+  });
+
+  it("M-17: behaviour lock: newRoot naming the current source, \"$\", and non-$ values build unchanged", () => {
+    expect(agg([{ $replaceRoot: { newRoot: "$T" } }]).sql).toBe('SELECT "T".* FROM "T"');
+    expect(agg([{ $match: { A: 1 } }, { $replaceRoot: { newRoot: "$stage_0" } }]).sql).toEndWith('SELECT "stage_0".* FROM "stage_0"');
+    expect(agg([{ $replaceRoot: { newRoot: "$" } }]).sql).toBe('SELECT * FROM "T"');
+    expect(agg([{ $replaceRoot: { newRoot: { a: 1 } } }]).sql).toBe('SELECT * FROM "T"');
+  });
+
+  it("SECURITY: $replaceRoot newRoot carrying SQL is refused, not spliced", () => {
+    expect(() => agg([{ $replaceRoot: { newRoot: '$x".* FROM DUAL --PWNED' } }])).toThrow(TypeError);
   });
 
   it("$group variants: null _id, literal _id, alias object, $rollup, $cube, $groupingSets", () => {
@@ -324,7 +349,28 @@ describe("unit: aggregate pipeline", () => {
     const gs = agg([{ $group: { _id: { $groupingSets: [["R", "P"], ["P"], [], "Q"] }, t: { $sum: "$A" } } }]).sql;
     expect(gs).toContain('GROUPING SETS(("R", "P"), ("P"), (), "Q")');
     expect(gs).toContain('SELECT "R", "P", "Q"');
-    expect(agg([{ $group: { _id: [1] } }]).sql).toBe('SELECT  FROM "T"');
+    expect(() => agg([{ $group: { _id: [1] } }])).toThrow(/\$group produces no columns/);
+  });
+
+  it("M-18: a $group with no output columns throws instead of building SELECT  FROM", () => {
+    const cases: unknown[][] = [
+      [{ $group: { _id: [1] } }],
+      [{ $group: { _id: null } }],
+      [{ $group: { _id: {} } }],
+      [{ $group: {} }],
+      [{ $group: { _id: { $rollup: [] } } }],
+      [{ $group: { _id: { $groupingSets: [[]] } } }],
+      [{ $facet: { x: [{ $group: { _id: [1] } }] } }],
+    ];
+    for (const c of cases) {
+      expect(() => agg(c)).toThrow(TypeError);
+      expect(() => agg(c)).toThrow(/\$group produces no columns/);
+    }
+  });
+
+  it("M-18: behaviour lock (deferred to 3.2.0): array _id with an accumulator and null _id still build", () => {
+    expect(agg([{ $group: { _id: [1], t: { $sum: "$A" } } }]).sql).toBe('SELECT SUM("A") AS "T" FROM "T"');
+    expect(agg([{ $group: { _id: null, n: { $count: "*" } } }]).sql).toBe('SELECT COUNT(*) AS "N" FROM "T"');
   });
 
   it("$having attaches to the preceding $group; every operator; unknown op → '='; scalar cond ignored", () => {
@@ -339,6 +385,36 @@ describe("unit: aggregate pipeline", () => {
     expect(agg([{ $group: { _id: "$R" } }, { $having: { X: 1 } }]).sql).not.toContain("HAVING");
     // $having not after a $group cannot be attached → refused
     expect(() => agg([{ $having: { X: { $gt: 1 } } }])).toThrow(/\$having must directly follow a \$group/);
+  });
+
+  it("the caller's pipeline is not modified, and a reused $group stage does not carry a HAVING into another pipeline", () => {
+    const group = { _id: "$R", total: { $sum: "$A" } };
+    const groupStage = { $group: group };
+    const havingStage = { $having: { total: { $gt: 1 } } };
+    const pipeline = [groupStage, havingStage];
+    const before = JSON.stringify(pipeline);
+
+    const withHaving = agg(pipeline).sql;
+    expect(withHaving).toContain('HAVING SUM("A") > :having_0');
+    // Same array, same stage objects, same content: nothing spliced, no _having added.
+    expect(pipeline).toHaveLength(2);
+    expect(pipeline[0]).toBe(groupStage);
+    expect(pipeline[1]).toBe(havingStage);
+    expect(JSON.stringify(pipeline)).toBe(before);
+    expect(Object.keys(groupStage)).toEqual(["$group"]);
+    expect(Object.keys(group)).toEqual(["_id", "total"]);
+    // Building the same array again gives the same SQL (the $having is still there to find).
+    expect(agg(pipeline).sql).toBe(withHaving);
+
+    // The reused $group stage in a pipeline with no $having has no HAVING.
+    expect(agg([groupStage]).sql).not.toContain("HAVING");
+
+    // The adjacent-$match merge does not rewrite the caller's array either.
+    const matches = [{ $match: { A: 1 } }, { $match: { B: 2 } }];
+    const matchesBefore = JSON.stringify(matches);
+    agg(matches);
+    expect(JSON.stringify(matches)).toBe(matchesBefore);
+    expect(matches).toHaveLength(2);
   });
 
   it("SECURITY: an operand that is not a value or an expression is refused, never spliced", () => {
