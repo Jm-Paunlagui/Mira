@@ -47,7 +47,9 @@ const PIVOT_AGGREGATES = new Set(["SUM", "AVG", "MIN", "MAX", "COUNT"]);
  * @param {Object} spec - Hierarchical query specification
  * @param {Object} [spec.startWith] - Filter for root nodes (MongoDB filter syntax)
  * @param {Object} spec.connectBy - Parent-child relationship
- *   e.g. { parentId: "$PRIOR id" } means: parent's id = child's parentId
+ *   e.g. { parentId: "$PRIOR id" } means: parent's id = child's parentId.
+ *   At least one value must be "$PRIOR col"; otherwise a TypeError (without PRIOR
+ *   Oracle compares two columns of one row and returns only the start rows).
  * @param {Object} [spec.orderSiblings] - Sort siblings: { name: 1 } for ASC
  * @param {number} [spec.maxLevel] - Maximum tree depth to traverse
  * @param {boolean} [spec.includeLevel] - Add LEVEL pseudo-column (depth)
@@ -103,6 +105,7 @@ function buildConnectBy(tableName: string, spec: { startWith?: Record<string, un
   // CONNECT BY
   let connectByClause = "";
   if (connectBy) {
+    if (!Object.values(connectBy).some((v) => typeof v === "string" && v.includes("$PRIOR"))) throw new TypeError(MSG.CONNECT_BY_NO_PRIOR);
     const parts: string[] = [];
     for (const [childCol, priorRef] of Object.entries(connectBy)) {
       if (typeof priorRef === "string" && priorRef.includes("$PRIOR")) {

@@ -33,7 +33,7 @@ const BUILD_BASELINE: Record<string, number> = {
   "parseFilter ($in 5,000, collection bind)": 4.2,
   "sanitizeFilter (4 fields)": 0.1,
   "parseUpdate (5 operators)": 0.36,
-  "buildAggregateSQL (6 stages, $lookup)": 2.45,
+  "buildAggregateSQL (5 stages, $lookup)": 2.45,
   "findOne (build + call)": 0.26,
   "find().sort().limit().toArray()": 0.45,
   "updateOne (build + call)": 0.37,

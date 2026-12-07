@@ -53,7 +53,6 @@ const in5k = { ID: { $in: Array.from({ length: 5000 }, (_, i) => i) } };
 const pipeline = [
   { $match: filter },
   { $lookup: { from: "ORDERS", localField: "ID", foreignField: "USER_ID", as: "o" } },
-  { $unwind: "$o" },
   { $group: { _id: { C: "$CITY", S: "$o.STATUS" }, T: { $sum: "$o.TOTAL" }, M: { $max: "$o.TOTAL" } } },
   { $project: { T: 1, R: { $round: [{ $divide: ["$T", 100] }, 2] } } },
   { $sort: { T: -1 } },
@@ -65,7 +64,7 @@ const CASES: Array<[string, () => unknown, number]> = [
   ["parseFilter ($in 5,000, collection bind)", () => parseFilter(in5k), 1000],
   ["sanitizeFilter (4 fields)", () => sanitizeFilter({ NAME: "Juan", CITY: "Cebu", AGE: 30, STATUS: "a" }), 50000],
   ["parseUpdate (5 operators)", () => parseUpdate({ $set: { NAME: "x", CITY: "y" }, $inc: { AGE: 1 }, $unset: { T: 1 }, $mul: { S: 2 } }), 20000],
-  ["buildAggregateSQL (6 stages, $lookup)", () => buildAggregateSQL("USERS", pipeline, {}), 5000],
+  ["buildAggregateSQL (5 stages, $lookup)", () => buildAggregateSQL("USERS", pipeline, {}), 5000],
   ["findOne (build + call)", () => users.findOne({ ID: 1, STATUS: "a" }), 20000],
   ["find().sort().limit().toArray()", () => users.find({ ID: { $gt: 1 } }).sort({ ID: 1 }).limit(1000).toArray(), 10000],
   ["updateOne (build + call)", () => users.updateOne({ ID: 1 }, { $set: { NAME: "x" } }), 20000],

@@ -1695,7 +1695,7 @@ class OracleCollection {
      *
      * Supported stages: $match, $group, $sort, $limit, $skip, $count,
      * $project, $addFields, $lookup, $lateralJoin, $out, $merge,
-     * $bucket, $facet, $replaceRoot, $unwind, $having
+     * $bucket, $facet, $replaceRoot, $unwind ($unwind throws; use $jsonTable), $having
      *
      * The returned object is a Promise (so you can await it) AND has a
      * _buildSQL() method (so createMaterializedView can extract the SQL).

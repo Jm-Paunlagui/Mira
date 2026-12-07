@@ -160,8 +160,9 @@ export async function reportsStage(sim: Sim, ctx: Ctx, state: State) {
   const lat = await customers.aggregate([{ $match: { TIER: "vip" } }, { $lateralJoin: { subquery: orders.find({ CUSTOMER_ID: "$outer.ID" }).project({ CUSTOMER_ID: 1, TOTAL: 1 }).sort({ TOTAL: -1 }).limit(1), as: "BIG" } }]);
   const vipBuyers = custs.filter((c) => c.TIER === "vip" && buyers.has(c.ID));
   sim.eq("aggregate $lateralJoin: each vip buyer's biggest order (correlated, not a cross join)", lat.map((r) => [Number(r.ID), cents(r.TOTAL)]).sort((a, b) => a[0] - b[0]), vipBuyers.map((c) => [c.ID, Math.max(...model.orders.filter((o) => o.customerId === c.ID).map((o) => o.total))]));
-  const unw = await orders.aggregate([{ $unwind: "$LINES" }, { $replaceRoot: { newRoot: "$" } }, { $count: "n" }]);
-  sim.eq("aggregate $unwind / $replaceRoot: pass-through on relational rows", Number(unw[0]?.N), model.orders.length);
+  await sim.rejects("aggregate $unwind is refused (use $jsonTable)", () => orders.aggregate([{ $unwind: "$LINES" }]), /\$unwind is not supported/);
+  const unw = await orders.aggregate([{ $replaceRoot: { newRoot: "$" } }, { $count: "n" }]);
+  sim.eq('aggregate $replaceRoot "$": pass-through on relational rows', Number(unw[0]?.N), model.orders.length);
 
   // Pipeline writes: $merge (upsert into a summary table, re-runnable) and $out (INSERT … SELECT).
   const schema = new api.OracleSchema(db);

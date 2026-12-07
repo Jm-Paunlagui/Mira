@@ -54,7 +54,7 @@ export function bareMarker(text: string, marker = "PWNED"): Leak | null {
 // ─── recording db ───────────────────────────────────────────────────────────
 const seen: string[] = [];
 const conn = {
-  execute: async (text: string) => (seen.push(text), { rows: /COUNT\(/.test(text) ? [{ CNT: 0 }] : [], rowsAffected: 0, outBinds: {}, metaData: [] }),
+  execute: async (text: string) => (seen.push(text), { rows: text.includes("USER_TAB_COLUMNS WHERE TABLE_NAME = UPPER(:t) ORDER BY") ? [{ COLUMN_NAME: "ID" }, { COLUMN_NAME: "M" }] : /COUNT\(/.test(text) ? [{ CNT: 0 }] : [], rowsAffected: 0, outBinds: {}, metaData: [] }),
   executeMany: async (text: string) => (seen.push(text), { rowsAffected: 0, outBinds: [], batchErrors: [] }),
   commit: async () => {}, rollback: async () => {}, close: async () => {},
   oracleServerVersion: 2304000000,
@@ -166,7 +166,7 @@ const CASES: Case[] = [
   { name: "aggregate cond/switch", args: [[{ $addFields: { T: { $cond: { if: { $gte: ["$SCORE", 80] }, then: "hi", else: "lo" } }, W: { $switch: { branches: [{ case: { $eq: ["$A", 1] }, then: "one" }], default: "other" } }, I: { $ifNull: ["$CITY", "none"] } } }]], run: (p) => users().aggregate(p) },
   { name: "aggregate dates", args: [[{ $project: { A: { $dateAdd: { startDate: "$AT", unit: "day", amount: 1 } }, B: { $dateDiff: { startDate: "$AT", endDate: "$BT", unit: "day" } }, C: { $dateTrunc: { date: "$AT", unit: "month" } }, E: { $lastDayOfMonth: "$AT" } } }]], run: (p) => users().aggregate(p) },
   { name: "aggregate rollup/cube", args: [[{ $group: { _id: { $rollup: ["CITY", "REGION"], grouping: true }, N: { $count: "*" } } }], [{ $group: { _id: { $cube: ["A", "B"] }, T: { $sum: "$X" } } }]], run: async (a, b) => { await users().aggregate(a); await users().aggregate(b); } },
-  { name: "aggregate lookup/unwind", args: [[{ $lookup: { from: "ORDERS", localField: "ID", foreignField: "USER_ID", as: "o" } }, { $unwind: "$o" }, { $replaceRoot: { newRoot: "$" } }]], run: (p) => users().aggregate(p) },
+  { name: "aggregate lookup/replaceRoot", args: [[{ $lookup: { from: "ORDERS", localField: "ID", foreignField: "USER_ID", as: "o" } }, { $replaceRoot: { newRoot: "$" } }]], run: (p) => users().aggregate(p) },
   { name: "aggregate lookup pipeline", args: [[{ $lookup: { from: "ORDERS", let: { uid: "$ID" }, pipeline: [{ $match: { $expr: { $eq: ["$USER_ID", "$$uid"] } } }, { $limit: 1 }], as: "o" } }]], run: (p) => users().aggregate(p) },
   { name: "aggregate lateralJoin", args: [[{ $lateralJoin: { from: "ORDERS", on: { USER_ID: "$ID" }, sort: { TOTAL: -1 }, limit: 1, as: "o", project: { TOTAL: 1 } } }]], run: (p) => users().aggregate(p) },
   { name: "aggregate facet/bucket/count", args: [[{ $facet: { a: [{ $match: { S: "x" } }, { $count: "n" }], b: [{ $bucket: { groupBy: "$AGE", boundaries: [0, 18, 65], default: "other" } }] } }]], run: (p) => users().aggregate(p) },

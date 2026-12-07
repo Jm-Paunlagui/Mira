@@ -15,6 +15,8 @@ Oracle Database
 > **This guide is organized by difficulty.** Start from the top. Each section builds on the previous one.
 >
 > **Upgrading from 2.x?** See [docs/MIGRATION-3.0.md](docs/MIGRATION-3.0.md).
+>
+> **Upgrading from 3.1?** See [docs/MIGRATION-3.2.md](docs/MIGRATION-3.2.md): queries that used to return wrong results without an error now throw a `TypeError`.
 
 ---
 
@@ -952,8 +954,8 @@ const report = await orders.aggregate([
 | `$lateralJoin` | `LATERAL` / `OUTER APPLY` | Join a per-row subquery (see [Joins and Trees Inside the Pipeline](#joins-and-trees-inside-the-pipeline)) |
 | `$matchRecognize` | `MATCH_RECOGNIZE`    | Find runs of rows that match a pattern (see [Row Pattern Matching](#row-pattern-matching-match_recognize)) |
 | `$facet`     | `UNION ALL` of sub-pipelines | Run several pipelines over the same rows; rows come back tagged with `facet_name` (see [`$facet`](#facet-several-pipelines-one-result)) |
-| `$replaceRoot` | none (no effect)        | **Pass-through.** `{ newRoot: "$col" }` throws a `TypeError` (a column cannot become the row in Oracle: use `$project`, or `$jsonTable` for a JSON array). Any other `newRoot` passes the rows through unchanged |
-| `$unwind`    | none (no effect)          | **Pass-through today.** It returns the rows as they are, with no error, and does not split arrays into rows. Use `$jsonTable` to get one row per array element |
+| `$replaceRoot` | none (no effect)        | **Pass-through for `{ newRoot: "$" }` only** (and `"$<current source>"`). `{ newRoot: "$col" }` and any other value, including a missing `newRoot`, throw a `TypeError`: a column cannot become the row in Oracle, so use `$project`, or `$jsonTable` for a JSON array. Before 3.2 a value that was not `"$col"` was ignored and the rows passed through |
+| `$unwind`    | none                      | **Throws a `TypeError`** (it used to pass the rows through unchanged, which looked like success). Oracle rows hold no arrays to unwind; use `$jsonTable` to get one row per element of a JSON array column |
 
 ### Aggregate Expressions
 
@@ -974,6 +976,8 @@ await orders.aggregate([
     { $sort: { totalSpent: -1 } },
 ]);
 ```
+
+`$group` `_id` is `"$COL"`, an object of columns `{ alias: "$COL" }`, `null` (one group over all rows) or `$rollup` / `$cube` / `$groupingSets`. An array `_id` that holds a `"$COL"` (`["$R"]`) throws a `TypeError`: before 3.2 it was ignored and the accumulators ran over the whole table as one group.
 
 **Statistics and lists (2.1).** Each takes a column (`"$amount"`), an expression, or an options object with `input`:
 
@@ -1011,6 +1015,8 @@ await sales.aggregate([
     { $sort: { total: -1 } },
 ]);
 ```
+
+The operators are `$gt`, `$gte`, `$lt`, `$lte`, `$eq` and `$ne`; several on one alias are ANDed. Any other operator (`$gtee`, `$in`, …) throws a `TypeError`: before 3.2 it was silently read as `=`.
 
 ### $project — Computed Fields
 
@@ -1067,7 +1073,10 @@ await orders.aggregate([
     },
 ]);
 
-// Self-join: employees with their managers
+// Self-join: employees with their managers.
+// "self" joins `from` to itself and ignores the rows so far, so use it only as the FIRST stage
+// of an aggregate on that same table; later in a pipeline (or from another collection) it throws a
+// TypeError. There, use joinType "inner" / "left" with `as` and `select`.
 await employees.aggregate([
     {
         $lookup: {
@@ -1082,6 +1091,8 @@ await employees.aggregate([
 ```
 
 #### `select` — Avoid ORA-00918 When Tables Share Column Names
+
+`joinType: "cross"` and `"natural"` return every column of the joined table and take no `select`: giving one throws a `TypeError` (before 3.2 it was ignored). Pick columns with a `$project` after the `$lookup`.
 
 When two tables have a column with the same name (e.g. both have `USERID`), the default
 `SELECT left.*, right.*` produces a duplicate column in the result set. Oracle then raises
@@ -1218,7 +1229,7 @@ const aOnly = await OracleCollection.minus(
 );
 ```
 
-> Both queries MUST return the same number of columns.
+> Both queries MUST return the same number of columns. Mira counts what each query selects, `$subquery` columns included, and throws before the round trip when the counts differ; it skips the check for `SELECT *`, an exclusion projection and `include()`. An operand may not itself be a set operation (`union(a, union(b, c))` throws a `TypeError`: it used to crash, or lose the inner binds): combine conditions in one `find()` with `$or`, or write the statement with ``sql`…` ``.
 
 ### Bulk Write
 
@@ -1435,6 +1446,8 @@ await withRecursiveCTE(db, "a", {
 
 `set` can only compute the anchor table's own columns. An empty `joinOn` must have a `while`; a `joinOn` recursion keeps Oracle's own cycle check, so looping data stops with ORA-32044 instead of running forever.
 
+The anchor must be a table of your own schema with an upper-case name: Mira reads its columns from `USER_TAB_COLUMNS` (`TABLE_NAME = UPPER(name)`) because Oracle needs a column list on a recursive `WITH`. For a synonym, another schema's table or a quoted mixed-case name it finds none and throws a `TypeError` ("Found no columns for the anchor table …"); before 3.2 it sent a `WITH` Oracle refused with `ORA-32039`, `ORA-32488` or `ORA-01789`.
+
 ### Series (Row Generator)
 
 `series(db, { start, end, step?, unit?, as? })` gives one row per value from `start` to `end` inclusive: numbers, or dates by `day` / `week` / `month` / `quarter` / `year`. Use `.toArray()` or `.aggregate(pipeline)`:
@@ -1468,6 +1481,8 @@ const orgTree = await employees.connectBy({
 });
 ```
 
+
+`connectBy` takes child column → `"$PRIOR parentColumn"`; at least one value must carry `$PRIOR`. Without it Oracle compares two columns of the same row and returns only the start rows, so Mira throws a `TypeError` (before 3.2 it ran and returned just those rows). Further values without `$PRIOR` are an extra column-to-column predicate.
 
 Extra hierarchy columns: `root: "NAME"` adds `ROOT_NAME` (CONNECT_BY_ROOT, the top row's value on every row), `includeIsLeaf: true` adds `IS_LEAF`, `includeIsCycle: true` adds `IS_CYCLE` (NOCYCLE is always on, so a loop is cut; `IS_CYCLE = 1` marks the row that would close it), and `pathColumn` chooses the column `includePath` builds the path from.
 
@@ -1682,6 +1697,8 @@ await users
     .toArray();
 ```
 
+The projection form takes `fn`: `"count"` (the default, any case), `"sum"`, `"avg"`, `"min"` or `"max"` (lower case; the last four need `field`), and `filter: { COL: "$OUTER_COL" }`. The filter form (`{ $gt: { $subquery: { collection, aggregate: "$avg", field, where: { COL: "$outer.OUTER_COL" } } } }`) uses `aggregate` and `where` instead. Another `fn`, or one form's keys in the other (`aggregate: "$avg"` or a non-empty `where` in a projection; `fn` without `aggregate`, or `filter`, in a filter), throws a `TypeError`: before 3.2 they were ignored and the projection became `COUNT(*)` over the whole table.
+
 ### Special Filter Operators
 
 ```js
@@ -1834,7 +1851,7 @@ console.log(sql);
 
 **Nesting.** Any argument can itself be an expression, a column (`'$col'`) or a literal (always bound), and aggregates accept expressions: `{ $sum: { $mul: ['$qty', '$price'] } }`, `{ $round: [{ $divide: ['$a', '$b'] }, 2] }`.
 
-**Conditions** in `$cond` and `$switch` can compare two operands, either side a column, expression or literal: `{ $gt: ['$score', '$age'] }`, combined with `$and` / `$or` / `$not`. `{ $eq: ['$x', null] }` is `IS NULL`. The older filter form `{ score: { $gte: 90 } }` still works.
+**Conditions** in `$cond` and `$switch` can compare two operands, either side a column, expression or literal: `{ $gt: ['$score', '$age'] }`, combined with `$and` / `$or` / `$not`. `{ $eq: ['$x', null] }` is `IS NULL`. The older filter form `{ score: { $gte: 90 } }` still works, with one column and one operator per condition (`$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`). An unknown operator, or a condition with several columns or operators, throws a `TypeError`: before 3.2 the extras were dropped and an unknown operator became `=`. Combine several with `{ $and: [ … ] }`.
 
 **Subtotal flags.** `_id: { $rollup: [...], grouping: true }` (also `$cube` / `$groupingSets`) adds `GROUPING_<col>`, which is 1 on subtotal rows, so a subtotal can be told from a group whose key is NULL.
 

@@ -236,6 +236,34 @@ const oracleMongoWrapperMessages = {
     `[${scope}] Unsupported aggregate function: ${String(fn).slice(0, 40)}. Use SUM, AVG, MIN, MAX or COUNT.`,
   SUBQUERY_FIELD_REQUIRED: (fn: unknown) =>
     `[QueryBuilder.project] $subquery fn "${String(fn)}" needs a field.`,
+  PIPELINE_HAVING_UNKNOWN_OPERATOR: (col: unknown, op: unknown) =>
+    `[aggregatePipeline] $having.${String(col).slice(0, 40)}: unsupported operator ${String(op).slice(0, 40)}. Use $gt, $gte, $lt, $lte, $eq or $ne.`,
+  PIPELINE_COND_UNKNOWN_OPERATOR: (op: unknown) =>
+    `[aggregatePipeline] Unsupported condition operator "${String(op).slice(0, 40)}". Use $gt, $gte, $lt, $lte, $eq or $ne, as { COL: { $gt: value } } or { $gt: ["$COL", value] }, combined with $and / $or / $not.`,
+  PIPELINE_COND_SEVERAL:
+    "[aggregatePipeline] A condition written as { COL: { $op: value } } holds one column and one operator. Combine several with { $and: [ … ] }.",
+  PIPELINE_UNWIND_UNSUPPORTED:
+    "[aggregatePipeline] $unwind is not supported: Oracle rows hold no arrays to unwind, and it used to pass the rows through unchanged. For one row per element of a JSON array column use { $jsonTable: { column, path, columns } }.",
+  PIPELINE_REPLACE_ROOT_INVALID: (newRoot: unknown) =>
+    `[aggregatePipeline] $replaceRoot { newRoot: ${JSON.stringify(newRoot)?.slice(0, 40) ?? typeof newRoot} } is not supported: rows are flat, so only "$" (keep the rows as they are) is accepted, and any other value used to pass the rows through unchanged. Build the columns you want with $project.`,
+  PIPELINE_GROUP_ID_ARRAY:
+    '[aggregatePipeline] $group: an array _id is not supported (it was ignored, so the accumulators ran over all rows as one group). Use _id: "$COL" for one column, an object of columns _id: { A: "$COL1", B: "$COL2" }, or _id: null for one group over all rows.',
+  SUBQUERY_PROJECTION_FN_UNKNOWN: (fn: unknown) =>
+    `[QueryBuilder.project] $subquery fn ${JSON.stringify(String(fn).slice(0, 40))} is not supported. Use "count" (the default, any case), "sum", "avg", "min" or "max" in lower case.`,
+  SUBQUERY_PROJECTION_SHAPE: (key: unknown) =>
+    `[QueryBuilder.project] $subquery.${String(key)} belongs to the filter form of $subquery and was ignored here. In a projection write { collection, fn: "count" | "sum" | "avg" | "min" | "max", field, filter: { COL: "$OUTER_COL" } }.`,
+  SUBQUERY_FILTER_SHAPE: (key: unknown) =>
+    `[filterParser.$subquery] $subquery.${String(key)} belongs to the projection form of $subquery and was ignored here. In a filter write { collection, aggregate: "$avg", field, where: { COL: "$outer.OUTER_COL" } }.`,
+  SET_OP_NESTED:
+    "[SetResultBuilder] Nested set operations are not supported: each operand must be a find() query, not a union / intersect / minus. Combine the conditions in one find() ($or), or write the statement with sql`…`.",
+  CTE_NO_COLUMNS: (t: unknown) =>
+    `[withRecursiveCTE] Found no columns for the anchor table ${String(t).slice(0, 40)}. Mira reads them from USER_TAB_COLUMNS (TABLE_NAME = UPPER(name)), which has none for a synonym, another schema's table or a quoted mixed-case name, and Oracle needs the column list for a recursive WITH (ORA-32039). Anchor on a table of your own schema with an upper-case name.`,
+  LOOKUP_SELF_NOT_FIRST: (from: unknown) =>
+    `[aggregatePipeline] $lookup joinType "self" joins ${String(from).slice(0, 40)} to itself and ignores the rows so far, so it must be the first stage of an aggregate on ${String(from).slice(0, 40)}. Later in a pipeline (or from another collection) use joinType "inner" or "left" with as and select; its ON is <rows>.localField = <as>.foreignField.`,
+  JOIN_SELECT_UNSUPPORTED: (type: unknown) =>
+    `[buildJoinSQL] joinType "${String(type)}" does not apply select (it returns every column of the joined table). Leave select out and pick columns with a $project after the $lookup.`,
+  CONNECT_BY_NO_PRIOR:
+    '[connectBy] connectBy needs at least one "$PRIOR parentColumn" value, e.g. { MANAGER_ID: "$PRIOR ID" } (child column → "$PRIOR parent column"). Without PRIOR, Oracle compares two columns of the same row and returns only the start rows, with no error.',
 };
 
 export { oracleMongoWrapperMessages };

@@ -26,7 +26,9 @@
  *
  * IMPORTANT:
  *   Both queries MUST have the same number of columns (Oracle requirement).
- *   The constructor validates this when projections are set.
+ *   The constructor counts what each query selects, including $subquery columns,
+ *   and skips the check for SELECT *, an exclusion projection or include().
+ *   An operand may not itself be a set operation (TypeError).
  *
  * THENABLE:
  *   SetResultBuilder has a .then() method, so you can await it directly:
@@ -54,6 +56,20 @@ function _rowCount(what: string, n: unknown): number {
   return n as number;
 }
 
+/**
+ * Columns qb's SELECT list will have, or null when it is * (no projection, an exclusion)
+ * or has include() columns. Mirrors QueryBuilder._buildSQL; keep in step.
+ */
+function _columnCount(qb: QueryBuilder): number | null {
+  const p = qb._projection;
+  if (!p || typeof p !== "object" || (qb._includes?.length ?? 0) > 0) return null;
+  const vals = Object.values(p);
+  if (vals.length === 0 || vals.some((v) => v === 0)) return null;
+  const isSub = (v: unknown) => typeof v === "object" && v !== null && "$subquery" in v && Boolean(v.$subquery);
+  const n = vals.some(isSub) ? vals.filter((v) => v === 1 || isSub(v)).length : vals.filter((v) => v === 1 || typeof v === "object").length;
+  return n === 0 ? null : n;
+}
+
 class SetResultBuilder {
   declare _skipVal: unknown;
   declare _limitVal: unknown;
@@ -67,16 +83,12 @@ class SetResultBuilder {
    * @param {string} operator - 'UNION' | 'UNION ALL' | 'INTERSECT' | 'MINUS'
    */
   constructor(qb1: QueryBuilder, qb2: QueryBuilder, operator: string) {
-    // Validate column counts if projections are set
-    const p1 = qb1._projection;
-    const p2 = qb2._projection;
-    if (p1 && p2) {
-      const count1 = Object.keys(p1).filter((k) => p1[k] === 1).length;
-      const count2 = Object.keys(p2).filter((k) => p2[k] === 1).length;
-      if (count1 !== count2) {
-        throw new Error(MSG.SET_OP_COLUMN_COUNT_MISMATCH);
-      }
-    }
+    // A set operation as an operand crashed (first position) or lost its binds (second): refused.
+    if (qb1 instanceof SetResultBuilder || qb2 instanceof SetResultBuilder) throw new TypeError(MSG.SET_OP_NESTED);
+    // Validate column counts when both are known (not for SELECT *, an exclusion or include()).
+    const n1 = _columnCount(qb1);
+    const n2 = _columnCount(qb2);
+    if (n1 !== null && n2 !== null && n1 !== n2) throw new Error(MSG.SET_OP_COLUMN_COUNT_MISMATCH);
     this._qb1 = qb1;
     this._qb2 = qb2;
     this._operator = operator;

@@ -15,8 +15,10 @@
  *   full    → FULL OUTER JOIN
  *   inner   → INNER JOIN       (only matching rows)
  *   cross   → CROSS JOIN       (cartesian product)
- *   self    → INNER JOIN t1 JOIN t1 t2  (join table to itself)
- *   natural → NATURAL JOIN     (join on same-named columns)
+ *   self    → INNER JOIN t1 JOIN t1 t2  (join table to itself; in a pipeline only as the
+ *             first stage of an aggregate on `from` itself, otherwise a TypeError)
+ *   natural → NATURAL JOIN     (join on same-named columns; takes no `select`)
+ *   (cross takes no `select` either: with a non-empty select, cross/natural throw a TypeError)
  *
  * MULTI-CONDITION JOINS:
  *   Pass `on: [{ localField, foreignField }, ...]` for multiple join conditions.
@@ -47,7 +49,7 @@ import { oracleMongoWrapperMessages as MSG } from "../shared/messages";
  * @param {string} [lookup.as] - Alias for the joined table (defaults to `from`)
  * @param {string} [lookup.joinType='left'] - Join type: left, right, inner, full, cross, self, natural
  * @param {Array} [lookup.on] - Multi-condition join: [{ localField, foreignField }, ...]
- * @param {string[]} [lookup.select] - Columns to take from the joined table (omit to take all)
+ * @param {string[]} [lookup.select] - Columns to take from the joined table (omit to take all; not allowed with cross / natural)
  * @returns {string} Complete SELECT ... JOIN ... ON ... SQL
  */
 function buildJoinSQL(source: string, lookup: { from: string; localField: string; foreignField: string; as?: string; joinType?: string; on?: Array<any>; select?: string[]; }): string {
@@ -85,8 +87,10 @@ function buildJoinSQL(source: string, lookup: { from: string; localField: string
     // Self-join
     return `SELECT t1.*, t2.* FROM ${quoteIdentifier(from)} t1 INNER JOIN ${quoteIdentifier(from)} t2 ON t1.${quoteIdentifier(foreignField)} = t2.${quoteIdentifier(localField)}`;
   } else if (joinType === "natural") {
+    if (Array.isArray(select) && select.length > 0) throw new TypeError(MSG.JOIN_SELECT_UNSUPPORTED(joinType));
     return `SELECT * FROM ${source} NATURAL JOIN ${quoteIdentifier(from)}`;
   } else if (joinType === "cross") {
+    if (Array.isArray(select) && select.length > 0) throw new TypeError(MSG.JOIN_SELECT_UNSUPPORTED(joinType));
     return `SELECT ${source}.*, ${quoteIdentifier(joinAlias)}.* FROM ${source} CROSS JOIN ${quoteIdentifier(from)} ${quoteIdentifier(joinAlias)}`;
   } else {
     onClause = `${source}.${quoteIdentifier(localField)} = ${quoteIdentifier(joinAlias)}.${quoteIdentifier(foreignField)}`;

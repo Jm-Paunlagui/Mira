@@ -109,7 +109,7 @@ describe("unit/errors: OracleCollection wraps every driver failure", () => {
     expect(await c.estimatedDocumentCount()).toBe(0);
     expect(await c.distinct("A")).toEqual([]);
     expect(await c.aggregate([])).toEqual([]);
-    expect(await c.connectBy({ connectBy: { M: "P" } })).toEqual([]);
+    expect(await c.connectBy({ connectBy: { M: "$PRIOR P" } })).toEqual([]);
     expect(await c.pivot({ value: { $sum: "A" }, pivotOn: "Q", pivotValues: ["Q1"], groupBy: "R" })).toEqual([]);
     expect(await c.unpivot({ valueColumn: "V", nameColumn: "N", columns: ["A"] })).toEqual([]);
     expect(await c.getIndexes()).toEqual([]);
@@ -333,7 +333,7 @@ describe("unit/errors: OracleSchema / OracleDCL / performance / CTE / set operat
     const qb = new QueryBuilder("T_X", {}, db as never);
     await expect(withCTE(db as never, { a: qb }).toArray()).rejects.toThrow(/CTEResult/);
     const recConn = stubConn((sql) => {
-      if (sql.includes("USER_TAB_COLUMNS")) return {};
+      if (sql.includes("USER_TAB_COLUMNS")) return { rows: [{ COLUMN_NAME: "ID" }, { COLUMN_NAME: "M" }] };
       throw oraError(32044, "cycle detected");
     });
     const recDb = stubDb(recConn);
@@ -342,9 +342,21 @@ describe("unit/errors: OracleSchema / OracleDCL / performance / CTE / set operat
     ).rejects.toThrow(/RecursiveCTEResult/);
     const emptyDb = stubDb(stubConn(() => ({})));
     expect(await withCTE(emptyDb as never, { a: new QueryBuilder("T_X", {}, emptyDb as never) }).toArray()).toEqual([]);
+    const colsDb = stubDb(stubConn((sql) => (sql.includes("USER_TAB_COLUMNS") ? { rows: [{ COLUMN_NAME: "ID" }, { COLUMN_NAME: "M" }] } : {})));
     expect(
-      await withRecursiveCTE(emptyDb as never, "org", { anchor: new QueryBuilder("T_X", {}, emptyDb as never), recursive: { collection: "T_X", joinOn: { M: "$org.ID" } } }).toArray(),
+      await withRecursiveCTE(colsDb as never, "org", { anchor: new QueryBuilder("T_X", {}, colsDb as never), recursive: { collection: "T_X", joinOn: { M: "$org.ID" } } }).toArray(),
     ).toEqual([]);
+  });
+
+  it("M-10: a recursive CTE whose anchor has no USER_TAB_COLUMNS rows throws before running", async () => {
+    const sent: string[] = [];
+    const noColsDb = stubDb(stubConn((sql) => (sent.push(sql), {})));
+    const r = () => withRecursiveCTE(noColsDb as never, "org", { anchor: new QueryBuilder("T_X", {}, noColsDb as never), recursive: { collection: "T_X", joinOn: { M: "$org.ID" } } });
+    await expect(r().toArray()).rejects.toThrow(TypeError);
+    await expect(r().toArray()).rejects.toThrow(/Found no columns/);
+    await expect(r().aggregate([])).rejects.toThrow(/Found no columns/);
+    expect(sent).toHaveLength(3);
+    expect(sent.every((q) => q.includes("USER_TAB_COLUMNS"))).toBe(true);
   });
 
   it("set operation toArray wraps failures, and empty results become []", async () => {

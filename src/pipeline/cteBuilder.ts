@@ -279,6 +279,9 @@ class RecursiveCTEResult {
   }
 
   _buildSQL(colNames: string[] = []) {
+    // No columns (a synonym, another schema's table, a quoted mixed-case name): the old wildcard
+    // fallback cannot run on any Oracle version, so say what is wrong before sending anything.
+    if (colNames.length === 0) throw new TypeError(MSG.CTE_NO_COLUMNS(this._def.anchor.tableName));
     const { anchor, recursive } = this._def;
     const allBinds: Record<string, unknown> = {};
 
@@ -308,48 +311,24 @@ class RecursiveCTEResult {
     for (const c of Object.keys(set)) if (!colNames.includes(c)) throw new Error(MSG.CTE_SET_UNKNOWN_COLUMN(c, this._def.anchor.tableName));
     const whereSql = recursive.while === undefined ? "" : ` WHERE ${compileExpression(recursive.while, allBinds, "rw_", resolve, true)}`;
 
-    // Use explicit column names to avoid ORA-01789 column count mismatches
-    let anchorWrapped;
-    let recursiveSql;
+    // Explicit column names: Oracle requires a column alias list on a recursive WITH
+    // (ORA-32039 / ORA-32488 / ORA-01789 without one).
+    const anchorCols = colNames
+      .map((c) => `t0.${quoteIdentifier(c)}`)
+      .join(", ");
+    const recCols = colNames.map((c) => (c in set ? compileExpression(set[c], allBinds, `rs${colNames.indexOf(c)}_`, resolve) : `e.${quoteIdentifier(c)}`)).join(", ");
 
-    if (colNames.length > 0) {
-      // Explicit column references — more reliable than wildcards in recursive CTEs
-      const anchorCols = colNames
-        .map((c) => `t0.${quoteIdentifier(c)}`)
-        .join(", ");
-      const recCols = colNames.map((c) => (c in set ? compileExpression(set[c], allBinds, `rs${colNames.indexOf(c)}_`, resolve) : `e.${quoteIdentifier(c)}`)).join(", ");
+    // Replace SELECT clause in anchor to use explicit columns + LVL
+    const anchorWrapped = anchorSql.replace(
+      /SELECT\s+(?:\S+\.\*)?\*?\s+FROM/i,
+      `SELECT ${anchorCols}, 1 AS "LVL" FROM`,
+    );
 
-      // Replace SELECT clause in anchor to use explicit columns + LVL
-      anchorWrapped = anchorSql.replace(
-        /SELECT\s+(?:\S+\.\*)?\*?\s+FROM/i,
-        `SELECT ${anchorCols}, 1 AS "LVL" FROM`,
-      );
-
-      recursiveSql = `SELECT ${recCols}, o."LVL" + 1 AS "LVL" FROM ${quoteIdentifier(recTable)} e JOIN ${quoteIdentifier(this._cteName)} o ON ${joinParts || "1=1"}${whereSql}`;
-    } else {
-      // Fallback: use wildcard approach
-      anchorWrapped = anchorSql;
-      if (/SELECT\s+\*\s+FROM/i.test(anchorWrapped)) {
-        anchorWrapped = anchorWrapped.replace(
-          /SELECT\s+\*\s+FROM/i,
-          'SELECT t0.*, 1 AS "LVL" FROM',
-        );
-      } else if (/SELECT\s+\S+\.\*\s+FROM/i.test(anchorWrapped)) {
-        anchorWrapped = anchorWrapped.replace(
-          /SELECT\s+(\S+\.\*)\s+FROM/i,
-          'SELECT $1, 1 AS "LVL" FROM',
-        );
-      } else {
-        anchorWrapped = anchorWrapped
-          .replace(/^SELECT\s+/i, "SELECT ")
-          .replace(/FROM/i, ', 1 AS "LVL" FROM');
-      }
-      recursiveSql = `SELECT e.*, o."LVL" + 1 AS "LVL" FROM ${quoteIdentifier(recTable)} e JOIN ${quoteIdentifier(this._cteName)} o ON ${joinParts || "1=1"}${whereSql}`;
-    }
+    const recursiveSql = `SELECT ${recCols}, o."LVL" + 1 AS "LVL" FROM ${quoteIdentifier(recTable)} e JOIN ${quoteIdentifier(this._cteName)} o ON ${joinParts || "1=1"}${whereSql}`;
 
     const cycle = free ? ` CYCLE "LVL" SET "MIRA_CYCLE$" TO 'Y' DEFAULT 'N'` : "";
     // Only the table's columns and LVL (never the cycle mark).
-    const outCols = colNames.length && free ? [...colNames, "LVL"].map((c) => quoteIdentifier(c)).join(", ") : "*";
+    const outCols = free ? [...colNames, "LVL"].map((c) => quoteIdentifier(c)).join(", ") : "*";
     let selectSql = `SELECT ${outCols} FROM ${quoteIdentifier(this._cteName)}`;
 
     if (this._sort) {
@@ -368,10 +347,7 @@ class RecursiveCTEResult {
     }
 
     // Oracle requires a column alias list for recursive CTEs
-    const cteColList =
-      colNames.length > 0
-        ? ` (${colNames.map((c) => quoteIdentifier(c)).join(", ")}, "LVL")`
-        : "";
+    const cteColList = ` (${colNames.map((c) => quoteIdentifier(c)).join(", ")}, "LVL")`;
 
     const body = `\n  ${anchorWrapped}\n  UNION ALL\n  ${recursiveSql}\n`;
     const sql = `WITH ${quoteIdentifier(this._cteName)}${cteColList} AS (${body})${cycle}\n${selectSql}`;
@@ -379,7 +355,7 @@ class RecursiveCTEResult {
     return { sql, binds: allBinds, body, cycle };
   }
 
-  /** The anchor table's columns, in order (the recursive CTE needs an explicit column list). */
+  /** The anchor table's columns, in order (the recursive CTE needs an explicit column list). Empty for a synonym, another schema's table or a mixed-case name: _buildSQL then throws a TypeError. */
   async _columns(): Promise<string[]> {
     const anchorTableName = this._def.anchor.tableName;
     return this._db.withConnection(async (conn: DbConnection) => {

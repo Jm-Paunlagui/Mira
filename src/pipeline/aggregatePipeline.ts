@@ -35,8 +35,8 @@
  *   $merge       → MERGE INTO another table
  *   $bucket      → Group values into ranges (CASE WHEN)
  *   $facet       → Run multiple pipelines in parallel and combine results
- *   $replaceRoot → pass-through; { newRoot: "$col" } throws (no embedded documents in Oracle)
- *   $unwind      → (Basic support — passthrough for Oracle)
+ *   $replaceRoot → pass-through for "$"; anything else throws (no embedded documents in Oracle)
+ *   $unwind      → throws TypeError (use $jsonTable)
  *   $having      → (Pseudo-stage — attached to preceding $group)
  *
  * SUPPORTED AGGREGATE EXPRESSIONS (inside $group, $project, $addFields):
@@ -304,6 +304,8 @@ function buildAggregateSQL(tableName: string, pipeline: Array<any>, db: Record<s
       case "$lookup": {
         const { buildJoinSQL } = (require("../joins/joinBuilder") as typeof import("../joins/joinBuilder"));
         const lk = stage.$lookup;
+        // "self" joins `from` to itself and ignores the rows so far: right only as the first stage on that table.
+        if (lk && lk.joinType === "self" && !Array.isArray(lk.on) && prevSource !== quoteIdentifier(lk.from)) throw new TypeError(MSG.LOOKUP_SELF_NOT_FIRST(lk.from));
         if (lk && lk.pipeline !== undefined) {
           // Join the RESULT of a pipeline on `from` (e.g. a grouped total per key), not its rows.
           if (!Array.isArray(lk.pipeline)) throw new Error(MSG.PIPELINE_LOOKUP_PIPELINE);
@@ -445,6 +447,8 @@ function buildAggregateSQL(tableName: string, pipeline: Array<any>, db: Record<s
             sql: `SELECT ${quoteIdentifier(fieldName)}.* FROM ${prevSource}`,
           });
         } else {
+          // Rows are flat: only "$" (keep the rows) means something. Any other value used to be ignored.
+          if (newRoot !== "$") throw new TypeError(MSG.PIPELINE_REPLACE_ROOT_INVALID(newRoot));
           ctes.push({
             alias: stageAlias,
             sql: `SELECT * FROM ${prevSource}`,
@@ -453,14 +457,9 @@ function buildAggregateSQL(tableName: string, pipeline: Array<any>, db: Record<s
         break;
       }
 
-      case "$unwind": {
-        // Basic support: pass through (Oracle doesn't natively unwind arrays)
-        ctes.push({
-          alias: stageAlias,
-          sql: `SELECT * FROM ${prevSource}`,
-        });
-        break;
-      }
+      case "$unwind":
+        // It used to pass the rows through unchanged: no array is unwound, and the caller got no error.
+        throw new TypeError(MSG.PIPELINE_UNWIND_UNSUPPORTED);
 
       case "$having":
         // Reached only when the pre-scan could not attach it to a preceding $group.
@@ -536,6 +535,7 @@ function _addComputedAliases(spec: Record<string, any>, aliases: Set<string>): v
  * @param {Object} counter - Bind variable counter
  * @returns {{ sql: string, binds: Object }}
  * No columns (array `_id`, or `_id` null/{} without accumulators) → TypeError.
+ * An array `_id` holding a "$COL" → TypeError (the grouping was silently ignored).
  */
 function _buildGroup(group: Record<string, DslSpec>, source: string, having: Record<string, DslSpec>, counter: Counter): { sql: string; binds: Record<string, unknown>; } {
   const binds: Record<string, unknown> = {};
@@ -544,6 +544,10 @@ function _buildGroup(group: Record<string, DslSpec>, source: string, having: Rec
 
   // _id defines the GROUP BY columns
   const idSpec = group._id;
+
+  // An array _id was ignored, so the accumulators ran over all rows as one group.
+  // Literal-only arrays (e.g. [1]) keep building as _id: null.
+  if (Array.isArray(idSpec) && idSpec.some((m) => typeof m === "string" && m.startsWith("$"))) throw new TypeError(MSG.PIPELINE_GROUP_ID_ARRAY);
 
   if (idSpec === null) {
     // No grouping — aggregate over entire table
@@ -621,17 +625,10 @@ function _buildGroup(group: Record<string, DslSpec>, source: string, having: Rec
       const aggExpr = aliasToExpr[col] || quoteIdentifier(col.toUpperCase());
       if (typeof cond === "object") {
         for (const [op, val] of Object.entries(cond)) {
+          if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_HAVING_UNKNOWN_OPERATOR(col, op));
           const bname = counter.next("having");
           binds[bname] = val;
-          const sqlOp =
-            {
-              $gt: ">",
-              $gte: ">=",
-              $lt: "<",
-              $lte: "<=",
-              $eq: "=",
-              $ne: "<>",
-            }[op] || "=";
+          const sqlOp = COND_OPS[op];
           havingParts.push(`${aggExpr} ${sqlOp} :${bname}`);
         }
       }
@@ -991,7 +988,7 @@ function _buildCondExpr(cond: DslSpec, binds: Record<string, unknown>, counter: 
   // each a column, a nested expression or a literal; $and / $or / $not combine.
   if (cond && typeof cond === "object" && !Array.isArray(cond) && Object.keys(cond).length === 1) {
     const [k, v] = Object.entries(cond)[0];
-    const cmp = COND_OPS[k];
+    const cmp = Object.hasOwn(COND_OPS, k) ? COND_OPS[k] : undefined;
     if (cmp && Array.isArray(v)) {
       if (v.length !== 2) throw new Error(MSG.PIPELINE_EXPRESSION_ARGS(k, "two operands"));
       if (v[1] === null && (k === "$eq" || k === "$ne")) return `${_fieldRefOrBind(v[0], binds, counter)} ${k === "$eq" ? "IS NULL" : "IS NOT NULL"}`;
@@ -1002,24 +999,20 @@ function _buildCondExpr(cond: DslSpec, binds: Record<string, unknown>, counter: 
     }
     if (k === "$not") return `NOT (${_buildCondExpr(v, binds, counter)})`;
   }
-  // Simple condition: { field: { $gt: value } }
+  // Simple condition: { field: { $gt: value } } holds one column and one operator.
   if (typeof cond === "object") {
-    for (const [field, ops] of Object.entries(cond)) {
+    const entries = Object.entries(cond);
+    if (entries.length > 1) throw new TypeError(MSG.PIPELINE_COND_SEVERAL);
+    for (const [field, ops] of entries) {
       const fref = _fieldRef(field.startsWith("$") ? field : `$${field}`);
       if (typeof ops === "object") {
-        for (const [op, val] of Object.entries(ops as Record<string, unknown>)) {
+        const opEntries = Object.entries(ops as Record<string, unknown>);
+        if (opEntries.length > 1) throw new TypeError(MSG.PIPELINE_COND_SEVERAL);
+        for (const [op, val] of opEntries) {
+          if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_COND_UNKNOWN_OPERATOR(op));
           const bname = counter.next("cond");
           binds[bname] = val;
-          const sqlOp =
-            {
-              $gt: ">",
-              $gte: ">=",
-              $lt: "<",
-              $lte: "<=",
-              $eq: "=",
-              $ne: "<>",
-            }[op] || "=";
-          return `${fref} ${sqlOp} :${bname}`;
+          return `${fref} ${COND_OPS[op]} :${bname}`;
         }
       } else {
         const bname = counter.next("cond");
