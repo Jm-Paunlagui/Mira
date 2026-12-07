@@ -194,6 +194,10 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] Invalid $merge: ${reason}.`,
   PIPELINE_HAVING_WITHOUT_GROUP:
     "[aggregatePipeline] $having must directly follow a $group stage.",
+  PIPELINE_REPLACE_ROOT_UNSUPPORTED: (newRoot: unknown) =>
+    `[aggregatePipeline] $replaceRoot { newRoot: ${JSON.stringify(String(newRoot)).slice(0, 40)} } is not supported: a column cannot become the row (Oracle has no embedded document to promote). Pick columns with $project, or turn a JSON array column into rows with $jsonTable.`,
+  PIPELINE_GROUP_NO_COLUMNS:
+    '[aggregatePipeline] $group produces no columns (it would build "SELECT  FROM …"). Give _id a column ("$COL") or an object of columns, or add at least one accumulator (e.g. { _id: null, N: { $count: "*" } }). An array _id is not supported.',
   JOIN_UNKNOWN_TYPE: (scope: unknown, type: unknown) =>
     `[${scope}] Unknown joinType "${String(type)}". Use left, right, full, inner, cross, self or natural.`,
   WINDOW_UNKNOWN_FUNCTION: (fn: unknown) =>

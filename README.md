@@ -952,7 +952,7 @@ const report = await orders.aggregate([
 | `$lateralJoin` | `LATERAL` / `OUTER APPLY` | Join a per-row subquery (see [Joins and Trees Inside the Pipeline](#joins-and-trees-inside-the-pipeline)) |
 | `$matchRecognize` | `MATCH_RECOGNIZE`    | Find runs of rows that match a pattern (see [Row Pattern Matching](#row-pattern-matching-match_recognize)) |
 | `$facet`     | `UNION ALL` of sub-pipelines | Run several pipelines over the same rows; rows come back tagged with `facet_name` (see [`$facet`](#facet-several-pipelines-one-result)) |
-| `$replaceRoot` | none (no effect)        | **Not usable today.** `{ newRoot: "$col" }` builds `SELECT "col".* …`, which Oracle refuses (`ORA-00964: table name not in FROM list`); any other `newRoot` passes the rows through unchanged |
+| `$replaceRoot` | none (no effect)        | **Pass-through.** `{ newRoot: "$col" }` throws a `TypeError` (a column cannot become the row in Oracle: use `$project`, or `$jsonTable` for a JSON array). Any other `newRoot` passes the rows through unchanged |
 | `$unwind`    | none (no effect)          | **Pass-through today.** It returns the rows as they are, with no error, and does not split arrays into rows. Use `$jsonTable` to get one row per array element |
 
 ### Aggregate Expressions

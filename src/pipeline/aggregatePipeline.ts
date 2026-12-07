@@ -35,7 +35,7 @@
  *   $merge       → MERGE INTO another table
  *   $bucket      → Group values into ranges (CASE WHEN)
  *   $facet       → Run multiple pipelines in parallel and combine results
- *   $replaceRoot → Change the document root
+ *   $replaceRoot → pass-through; { newRoot: "$col" } throws (no embedded documents in Oracle)
  *   $unwind      → (Basic support — passthrough for Oracle)
  *   $having      → (Pseudo-stage — attached to preceding $group)
  *
@@ -439,6 +439,7 @@ function buildAggregateSQL(tableName: string, pipeline: Array<any>, db: Record<s
             ? newRoot.substring(1)
             : null;
         if (fieldName) {
+          if (quoteIdentifier(fieldName) !== prevSource) throw new TypeError(MSG.PIPELINE_REPLACE_ROOT_UNSUPPORTED(newRoot));
           ctes.push({
             alias: stageAlias,
             sql: `SELECT ${quoteIdentifier(fieldName)}.* FROM ${prevSource}`,
@@ -534,6 +535,7 @@ function _addComputedAliases(spec: Record<string, any>, aliases: Set<string>): v
  * @param {Object} [having] - Optional HAVING conditions
  * @param {Object} counter - Bind variable counter
  * @returns {{ sql: string, binds: Object }}
+ * No columns (array `_id`, or `_id` null/{} without accumulators) → TypeError.
  */
 function _buildGroup(group: Record<string, DslSpec>, source: string, having: Record<string, DslSpec>, counter: Counter): { sql: string; binds: Record<string, unknown>; } {
   const binds: Record<string, unknown> = {};
@@ -603,6 +605,8 @@ function _buildGroup(group: Record<string, DslSpec>, source: string, having: Rec
     aliasToExpr[alias] = aggSql;
     selectParts.push(`${aggSql} AS ${quoteIdentifier(alias.toUpperCase())}`);
   }
+
+  if (selectParts.length === 0) throw new TypeError(MSG.PIPELINE_GROUP_NO_COLUMNS);
 
   let sql = `SELECT ${selectParts.join(", ")} FROM ${source}`;
   if (groupByParts.length > 0) {
