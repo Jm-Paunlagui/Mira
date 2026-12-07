@@ -1,6 +1,6 @@
 {
   "name": "@paunlagui/mira",
-  "version": "3.1.1",
+  "version": "3.1.2",
   "description": "MongoDB-style queries on Oracle: pass your pools to createMira(), get typed collections, pipelines and Oracle SQL with bind variables.",
   "keywords": [
     "oracle",
