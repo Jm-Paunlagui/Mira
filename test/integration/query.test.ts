@@ -462,7 +462,7 @@ describe("integration: fixed defects, proven live", () => {
 describe("integration: ordering comparison with null in a filter (W8)", () => {
   /** The refusal W8 asks for: names the operator (not a longer one) and the quoted field, and says null. */
   const nullOrder = (op: string, col: string) =>
-    new RegExp(`^(?=[\\s\\S]*${op.replace("$", "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+    new RegExp(`^(?=[\\s\\S]*${op.replace(/\$/g, "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
 
   it('W8d: countDocuments({ AGE: { $gt | $gte | $lt | $lte: null } }) and find() are refused (Oracle counted 0: "AGE" > NULL is never true)', async () => {
     // Today: every count is 0, no error.
