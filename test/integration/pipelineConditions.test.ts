@@ -66,7 +66,7 @@ describe("integration: pipeline conditions that returned every row (M-22)", () =
     expect(rows.map((r) => Number((r as Record<string, unknown>).HIT))).toEqual([0, 1, 0]);
   });
 
-  it("DEFECT: M-22e: $cond.if { CITY: { $eq: null } } counts the users with no city, { $ne: null } the rest (Oracle counted 0: = NULL is never true)", async () => {
+  it("M-22e: $cond.if { CITY: { $eq: null } } counts the users with no city, { $ne: null } the rest (Oracle counted 0: = NULL is never true)", async () => {
     const nullCity = USERS.filter((u) => u.CITY === null).length;
     const withCity = USERS.length - nullCity;
     expect(nullCity).toBeGreaterThan(0);

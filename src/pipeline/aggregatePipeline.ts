@@ -987,7 +987,8 @@ function _fieldRefOrBind(val: unknown, binds: Record<string, unknown>, counter: 
  *   true                    → 1=1 (always)
  *   { $gt: [a, b] }         → a > b (expression form); $and / $or (non-empty list) / $not combine
  *   { COL: { $gt: v } }     → "COL" > :cond_N ("$COL" as the key names the column too)
- *   { COL: v } (v a scalar or Date) → "COL" = :cond_N
+ *   { COL: { $eq: null } }  → "COL" IS NULL ($ne → IS NOT NULL), nothing bound
+ *   { COL: v } (v a scalar, Date or Uint8Array/Buffer) → "COL" = :cond_N
  * Anything else throws a TypeError (it used to be read as 1=1 or as a column named after the operator).
  */
 function _buildCondExpr(cond: DslSpec, binds: Record<string, unknown>, counter: Counter): string {
@@ -1012,13 +1013,16 @@ function _buildCondExpr(cond: DslSpec, binds: Record<string, unknown>, counter: 
   if (cmp || k === "$and" || k === "$or") throw new TypeError(MSG.PIPELINE_COND_NO_COLUMN(k));
   // Simple condition: { field: { $gt: value } } holds one column and one operator.
   const fref = _fieldRef(k.startsWith("$") ? k : `$${k}`);
-  // A Date is a value (equality), not an object of operators: it used to be read as 1=1.
-  if (typeof v === "object" && !(v instanceof Date)) {
+  // A Date or a Uint8Array (Buffer included) is a value (equality), not an object of operators:
+  // a Date used to be read as 1=1, a Buffer as one operator per byte.
+  if (typeof v === "object" && !(v instanceof Date) && !(v instanceof Uint8Array)) {
     const opEntries = v === null ? [] : Object.entries(v as Record<string, unknown>);
     if (opEntries.length === 0) throw new TypeError(MSG.PIPELINE_COND_INVALID(v));
     if (opEntries.length > 1) throw new TypeError(MSG.PIPELINE_COND_SEVERAL);
     const [op, val] = opEntries[0];
     if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_COND_UNKNOWN_OPERATOR(op));
+    // "= :b" bound to NULL is never true: test NULL with IS [NOT] NULL, as the expression form does.
+    if (val === null && (op === "$eq" || op === "$ne")) return `${fref} ${op === "$eq" ? "IS NULL" : "IS NOT NULL"}`;
     const bname = counter.next("cond");
     binds[bname] = val;
     return `${fref} ${COND_OPS[op]} :${bname}`;
