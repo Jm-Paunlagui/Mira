@@ -896,6 +896,16 @@ describe("unit: subquery builders", () => {
     expect(buildAnyAllSubquery({ collection: "O", field: "AMT" }, "ALL")).toBe('ALL (SELECT "AMT" FROM "O")');
   });
 
+  it("SECURITY: buildAnyAllSubquery accepts only ANY, ALL or SOME as the comparison", () => {
+    const spec = { collection: "O", field: "AMT" };
+    for (const bad of ["ANY) OR 1=1 --", "ALL (SELECT 1 FROM DUAL) --", "ANY;", "", "IN"]) {
+      expect(() => buildAnyAllSubquery(spec, bad)).toThrow(TypeError);
+    }
+    // Keywords Oracle takes keep their spelling.
+    expect(buildAnyAllSubquery(spec, "any")).toBe('any (SELECT "AMT" FROM "O")');
+    expect(buildAnyAllSubquery(spec, "SOME")).toBe('SOME (SELECT "AMT" FROM "O")');
+  });
+
   it("SECURITY: correlated-subquery aggregate name is validated", () => {
     expect(() => buildCorrelatedSubquery({ collection: "E", field: "S", aggregate: "$avg(1)) FROM DUAL --" })).toThrow(/Unsupported aggregate/);
     expect(() => parseFilter({ S: { $gt: { $subquery: { collection: "E", field: "S", aggregate: "$MIN(0)-1+0*COUNT" } } } })).toThrow(/Unsupported aggregate/);
