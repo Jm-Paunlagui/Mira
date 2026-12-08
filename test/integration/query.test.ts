@@ -202,10 +202,10 @@ describe("integration: CTEs and set operations", () => {
   });
 
   // Plain find() with every column excluded returns one empty object per row (SELECT * then
-  // every key deleted). The recursive CTE has nothing to carry but LVL: today a free recursion
-  // sends `SELECT , 1 AS "LVL" FROM …` to Oracle and a joinOn recursion reports an empty "()"
-  // column list. Both should be refused before the CTE is sent, naming the real cause.
-  it("DEFECT: an anchor exclusion of every MIRA_IQ_EMP column is refused before the CTE is sent", async () => {
+  // every key deleted). The recursive CTE has nothing to carry but LVL: before, a free recursion
+  // sent `SELECT , 1 AS "LVL" FROM …` to Oracle and a joinOn recursion reported an empty "()"
+  // column list. Both are now refused before the CTE is sent, naming the real cause.
+  it("an anchor exclusion of every MIRA_IQ_EMP column is refused before the CTE is sent", async () => {
     const all = { ID: 0, NAME: 0, MANAGER_ID: 0, DEPT: 0, SALARY: 0 };
     const runs: Array<[string, () => Promise<unknown>]> = [
       ["free, while $prior.LVL", () => withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project(all as never), recursive: { collection: E, joinOn: {}, while: { $lt: ["$prior.LVL", 3] } } }).toArray()],
@@ -226,7 +226,7 @@ describe("integration: CTEs and set operations", () => {
     } finally {
       stop();
     }
-    // The diff records what happens today (an Oracle error or the empty-list TypeError).
+    // The diff would show an Oracle error or the empty-list TypeError (the behaviour before the fix).
     expect(got).toEqual(runs.map(([label]) => ({ label, isTypeError: true, message: expect.stringMatching(/projection leaves no table column to carry/) })));
     expect(sent.filter((s) => !/USER_TAB_COLUMNS/.test(s))).toEqual([]);
   });
