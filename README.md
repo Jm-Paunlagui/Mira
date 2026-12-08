@@ -19,6 +19,8 @@ Oracle Database
 > **Upgrading from 3.1?** See [docs/MIGRATION-3.2.md](docs/MIGRATION-3.2.md): queries that used to return wrong results without an error now throw a `TypeError`.
 >
 > **Upgrading from 3.x?** See [docs/MIGRATION-4.0.md](docs/MIGRATION-4.0.md): type breaks for typed tables (`$rename`, ANY / ALL operands), a named return type for `createPerformance`, and a `TypeError` for ANY / ALL operands that Mira cannot run.
+>
+> **Upgrading from 4.0?** See [docs/MIGRATION-4.1.md](docs/MIGRATION-4.1.md): queries that silently returned wrong results now throw a `TypeError` or return the right rows, two typed-table filters no longer compile, and Thick-mode `stats().connectionsOpen` is an estimate.
 
 ---
 
