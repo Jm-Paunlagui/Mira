@@ -29,7 +29,7 @@ Invoke the `senior-oracle-engineer` skill with the `Skill` tool. It carries the 
 ## Decisions you must make explicitly
 
 - **Pipeline shape:** the ordered stages, with filters pushed before joins, joins before aggregation, aggregation before sort. Justify any deviation.
-- **Bind variables:** confirm every user-supplied value flows through `parseFilter`/`parseUpdate`. If the plan needs a PIVOT IN list, call out that single documented exception explicitly, along with its single-quote-doubling sanitisation.
+- **Bind variables:** confirm every user-supplied value flows through `parseFilter`/`parseUpdate`. If the plan uses one of Mira's SQL-text inputs (a PIVOT IN list, `$facet` names, `$dateToString.format`, DDL fragments, view/MV queries, raw `execute`), call it out explicitly with the allow-list that keeps request data out of it (Mira's `SECURITY.md` states what is SQL by design).
 - **ORA-00918:** the `select` list for each lookup stage where column names collide.
 - **Laziness:** where the terminal method is called, and that nothing chains after it.
 - **Transaction boundary:** whether this needs `withTransaction`, and where savepoints go for partial rollback.
