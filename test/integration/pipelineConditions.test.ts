@@ -85,6 +85,63 @@ describe("integration: pipeline conditions that returned every row (M-22)", () =
   });
 });
 
+/** The refusal W8 asks for: names the operator (not a longer one) and the quoted column, and says null. */
+const nullOrder = (op: string, col: string) =>
+  new RegExp(`^(?=[\\s\\S]*${op.replace("$", "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+
+describe("integration: ordering comparison with null (W8)", () => {
+  it('DEFECT: W8a: $cond.if { CITY: { $gt: null } } is refused (Oracle counted 0 of 10: "CITY" > NULL is never true)', async () => {
+    // Today: N = 0, no error. Mongo would order null below every string and count 9.
+    const o = await outcome(U, [{ $group: { _id: null, N: { $sum: { $cond: { if: { CITY: { $gt: null } }, then: 1, else: 0 } } } } }]);
+    expect(o.rows).toBeUndefined();
+    expect(o.error?.message).toMatch(nullOrder("$gt", "CITY"));
+  });
+
+  it('DEFECT: W8b: $cond.if { $lt: [null, "$AGE"] } / { $gte: ["$AGE", null] } is refused (Oracle counted 0: NULL < "AGE" is never true)', async () => {
+    for (const [op, pair] of [["$lt", [null, "$AGE"]], ["$gte", ["$AGE", null]]] as const) {
+      const o = await outcome(U, [{ $group: { _id: null, N: { $sum: { $cond: { if: { [op]: pair }, then: 1, else: 0 } } } } }]);
+      expect(o.rows).toBeUndefined();
+      expect(o.error?.message).toMatch(nullOrder(op, "AGE"));
+    }
+  });
+
+  it("DEFECT: W8c: $having { N: { $gt: null } } is refused (Oracle returned no group)", async () => {
+    // Today: [] with no error.
+    const o = await outcome(U, [{ $group: { _id: "$CITY", N: { $count: "*" } } }, { $having: { N: { $gt: null } } }]);
+    expect(o.rows).toBeUndefined();
+    expect(o.error?.message).toMatch(nullOrder("$gt", "N"));
+  });
+
+  it("DEFECT: W8h: $having { M: { $eq: null } } finds the group with no city, { $ne: null } the others (Oracle returned no group: = NULL is never true)", async () => {
+    // Today: [] for both, no error.
+    const cities = new Set(USERS.map((u) => u.CITY));
+    expect(cities.has(null)).toBe(true);
+    const grouped = { $group: { _id: "$CITY", M: { $max: "$CITY" }, N: { $count: "*" } } };
+    const nul = (await coll(U).aggregate([grouped, { $having: { M: { $eq: null } } }] as never)) as Record<string, unknown>[];
+    expect(nul.map((r) => [r.CITY, Number(r.N)])).toEqual([[null, USERS.filter((u) => u.CITY === null).length]]);
+    const set = (await coll(U).aggregate([grouped, { $having: { M: { $ne: null } } }] as never)) as Record<string, unknown>[];
+    expect(set.map((r) => r.CITY).sort()).toEqual([...cities].filter((c) => c !== null).sort());
+  });
+
+  it('DEFECT: W8i: $cond.if { $eq: [null, "$CITY"] } counts the users with no city, { $ne: [null, "$CITY"] } the rest (Oracle counted 0: NULL = "CITY" is never true)', async () => {
+    // Today: NUL = 0 and SET = 0, no error.
+    const nullCity = USERS.filter((u) => u.CITY === null).length;
+    expect(nullCity).toBeGreaterThan(0);
+    const rows = await coll(U).aggregate([
+      {
+        $group: {
+          _id: null,
+          NUL: { $sum: { $cond: { if: { $eq: [null, "$CITY"] }, then: 1, else: 0 } } },
+          SET: { $sum: { $cond: { if: { $ne: [null, "$CITY"] }, then: 1, else: 0 } } },
+        },
+      },
+    ] as never);
+    const r = rows[0] as Record<string, unknown>;
+    expect(Number(r.NUL)).toBe(nullCity);
+    expect(Number(r.SET)).toBe(USERS.length - nullCity);
+  });
+});
+
 describe("integration: $merge column names", () => {
   it('$merge updates a matched row\'s "constructor" and "toString" columns', async () => {
     await coll(MS).aggregate([{ $merge: { into: MD, on: { ID: "ID" }, fields: ["ID", "constructor", "toString"] } }] as never);

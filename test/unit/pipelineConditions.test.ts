@@ -136,6 +136,102 @@ describe("unit: pipeline conditions (M-22)", () => {
   });
 });
 
+/** Ordering operators: a comparison with NULL through any of them is never true in SQL. */
+const ORDERING = ["$gt", "$gte", "$lt", "$lte"] as const;
+const esc = (s: string) => s.replace(/[$.*+?^()[\]{}|\\]/g, "\\$&");
+/** The refusal W8 asks for: names the operator (not a longer one: $gt is not $gte) and the quoted column, and says null. */
+const nullOrder = (op: string, col: string) =>
+  new RegExp(`^(?=[\\s\\S]*${esc(op)}(?![A-Za-z]))(?=[\\s\\S]*"${esc(col)}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+/** Asserts f throws a TypeError whose message matches nullOrder(op, col); label names the shape on failure. */
+const refusesNull = (label: string, f: () => unknown, op: string, col: string) => {
+  let err: unknown;
+  try {
+    f();
+  } catch (e) {
+    err = e;
+  }
+  expect([label, err instanceof TypeError ? "TypeError" : `no TypeError (${err === undefined ? "built SQL" : String(err)})`]).toEqual([label, "TypeError"]);
+  expect([label, (err as Error).message]).toEqual([label, expect.stringMatching(nullOrder(op, col))]);
+};
+
+describe("unit: ordering comparison with null (W8)", () => {
+  it('DEFECT: W8a: simple form { COL: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and "COL" (was "COL" > :cond_0 bound to NULL: never true)', () => {
+    for (const op of ORDERING) {
+      refusesNull(`$cond ${op}`, () => agg(cond({ D: { [op]: null } })), op, "D");
+      refusesNull(`$cond $D-key ${op}`, () => agg(cond({ $D: { [op]: null } })), op, "D");
+      refusesNull(`$switch ${op}`, () => agg(sw({ D: { [op]: null } })), op, "D");
+      refusesNull(`$matchRecognize ${op}`, () => agg(mr({ D: { [op]: null } })), op, "D");
+      refusesNull(`recursive while ${op}`, () => rec({ D: { [op]: null } }), op, "D");
+      refusesNull(`$and ${op}`, () => agg(cond({ $and: [{ A: 1 }, { D: { [op]: null } }] })), op, "D");
+      refusesNull(`$not ${op}`, () => agg(cond({ $not: { D: { [op]: null } } })), op, "D");
+    }
+  });
+
+  it('DEFECT: W8b: expression form { $gt: ["$COL", null] } / { $gt: [null, "$COL"] } throws TypeError naming the operator and "COL" (was "COL" > NULL spliced as a literal: never true)', () => {
+    for (const op of ORDERING) {
+      for (const [side, pair] of [["right", ["$D", null]], ["left", [null, "$D"]]] as const) {
+        refusesNull(`$cond ${op} null ${side}`, () => agg(cond({ [op]: pair })), op, "D");
+        refusesNull(`$switch ${op} null ${side}`, () => agg(sw({ [op]: pair })), op, "D");
+        refusesNull(`$matchRecognize ${op} null ${side}`, () => agg(mr({ [op]: pair })), op, "D");
+        refusesNull(`recursive while ${op} null ${side}`, () => rec({ [op]: pair }), op, "D");
+        refusesNull(`$or ${op} null ${side}`, () => agg(cond({ $or: [{ A: 1 }, { [op]: pair }] })), op, "D");
+      }
+    }
+  });
+
+  it('DEFECT: W8c: $having { alias: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and the alias (was HAVING SUM("A") > :having_0 bound to NULL: no group returned)', () => {
+    for (const op of ORDERING) {
+      refusesNull(`$having ${op}`, () => agg([g, { $having: { t: { [op]: null } } }]), op, "t");
+      refusesNull(`$having ${op} beside a valid bound`, () => agg([g, { $having: { t: { $gte: 1, [op]: null } } }]), op, "t");
+    }
+  });
+
+  it('DEFECT: W8h: $having { alias: { $eq: null } } / { $ne: null } builds HAVING <expr> IS NULL / IS NOT NULL with no bind (was = :having_0 / <> :having_0 bound to NULL: no group returned)', () => {
+    const eq = agg([g, { $having: { t: { $eq: null } } }]);
+    expect(eq.sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R" HAVING SUM("A") IS NULL');
+    expect(eq.binds).toEqual({});
+    const ne = agg([g, { $having: { t: { $ne: null } } }]);
+    expect(ne.sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R" HAVING SUM("A") IS NOT NULL');
+    expect(ne.binds).toEqual({});
+    // Beside a valid bound, and on a column that is not an alias.
+    const both = agg([g, { $having: { t: { $gte: 1, $ne: null } } }]);
+    expect(both.sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R" HAVING SUM("A") >= :having_0 AND SUM("A") IS NOT NULL');
+    expect(both.binds).toEqual({ having_0: 1 });
+    expect(agg([g, { $having: { r: { $eq: null } } }]).sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R" HAVING "R" IS NULL');
+  });
+
+  it('DEFECT: W8i: expression form with null on the LEFT { $eq: [null, "$D"] } / { $ne: [null, "$D"] } builds "D" IS NULL / IS NOT NULL through every caller (was NULL = "D" / NULL <> "D": never true)', () => {
+    for (const [op, test] of [["$eq", "IS NULL"], ["$ne", "IS NOT NULL"]] as const) {
+      const left = { [op]: [null, "$D"] };
+      // Same SQL as null on the right (M-22e), which already gets it right.
+      expect(agg(cond(left)).sql).toBe(`SELECT CASE WHEN "D" ${test} THEN :agg_0 ELSE :agg_1 END AS "X" FROM "T"`);
+      expect(agg(cond(left)).sql).toBe(agg(cond({ [op]: ["$D", null] })).sql);
+      expect(agg(sw(left)).sql).toBe(`SELECT CASE WHEN "D" ${test} THEN :agg_0 ELSE :agg_1 END AS "X" FROM "T"`);
+      expect(agg(mr(left)).sql).toBe(`SELECT * FROM "T" MATCH_RECOGNIZE (ORDER BY "D" ASC ONE ROW PER MATCH AFTER MATCH SKIP PAST LAST ROW PATTERN (A) DEFINE A AS "D" ${test})`);
+      const w = rec(left);
+      expect(w.sql).toContain(`WHERE e."D" ${test}`);
+      expect(w.sql).not.toContain("NULL =");
+      expect(w.sql).not.toContain("NULL <>");
+      expect(w.binds).toEqual({});
+    }
+  });
+
+  it("W8: behaviour lock: $eq / $ne null stay IS [NOT] NULL; a non-null ordering operand still binds", () => {
+    expect(agg(cond({ D: { $eq: null } })).sql).toContain('CASE WHEN "D" IS NULL THEN');
+    expect(agg(cond({ D: { $ne: null } })).sql).toContain('CASE WHEN "D" IS NOT NULL THEN');
+    expect(agg(cond({ $eq: ["$D", null] })).sql).toContain('CASE WHEN "D" IS NULL THEN');
+    expect(agg(cond({ $ne: ["$D", null] })).sql).toContain('CASE WHEN "D" IS NOT NULL THEN');
+    for (const op of ORDERING) {
+      const r = agg(cond({ D: { [op]: 0 } }));
+      expect(r.sql).toMatch(/CASE WHEN "D" [<>]=? :cond_0 THEN/);
+      expect(r.binds.cond_0).toBe(0);
+      expect(agg(cond({ [op]: ["$D", 0] })).sql).toMatch(/CASE WHEN "D" [<>]=? :agg_0 THEN/);
+      expect(agg(cond({ [op]: ["$D", "$E"] })).sql).toMatch(/CASE WHEN "D" [<>]=? "E" THEN/);
+      expect(agg([g, { $having: { t: { [op]: 0 } } }]).binds.having_0).toBe(0);
+    }
+  });
+});
+
 describe("unit: $merge column names", () => {
   it("$merge updates columns named like Object.prototype members (constructor, toString)", () => {
     expect(agg([{ $merge: { into: "D", on: { ID: "ID" }, fields: ["ID", "constructor", "toString"] } }]).sql).toBe(

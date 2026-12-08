@@ -1434,3 +1434,76 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     expect(u().skip(2).limit(3)._buildSQL().sql).toMatch(/OFFSET 2 ROWS FETCH FIRST 3 ROWS ONLY$/);
   });
 });
+
+describe("unit: parseFilter ordering comparison with null (W8)", () => {
+  /** Ordering operators: a comparison with NULL through any of them is never true in SQL. */
+  const ORDERING = ["$gt", "$gte", "$lt", "$lte"] as const;
+  /** A non-null operand beside the null: it must never be echoed in the refusal. */
+  const SENTINEL = 987654;
+  const esc = (s: string) => s.replace(/[$.*+?^()[\]{}|\\]/g, "\\$&");
+  /** The refusal W8 asks for: names the operator (not a longer one: $gt is not $gte) and the quoted field, and says null. */
+  const nullOrder = (op: string, col: string) =>
+    new RegExp(`^(?=[\\s\\S]*${esc(op)}(?![A-Za-z]))(?=[\\s\\S]*"${esc(col)}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+  /** Asserts f throws a TypeError whose message matches nullOrder(op, col) and holds no SENTINEL; label names the shape on failure. */
+  const refusesNull = (label: string, f: () => unknown, op: string, col: string) => {
+    let err: unknown;
+    try {
+      f();
+    } catch (e) {
+      err = e;
+    }
+    expect([label, err instanceof TypeError ? "TypeError" : `no TypeError (${err === undefined ? "built SQL" : String(err)})`]).toEqual([label, "TypeError"]);
+    expect([label, (err as Error).message]).toEqual([label, expect.stringMatching(nullOrder(op, col))]);
+    expect([label, (err as Error).message.includes(String(SENTINEL))]).toEqual([label, false]);
+  };
+
+  it('DEFECT: W8d: { COL: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and "COL" — bare, beside another bound, under $not / $or / $and (was "COL" > :where_COL_0 bound to NULL: never true)', () => {
+    for (const op of ORDERING) {
+      refusesNull(`bare ${op}`, () => parseFilter({ A: { [op]: null } }), op, "A");
+      refusesNull(`${op} beside a bound`, () => parseFilter({ A: { $gte: SENTINEL, [op]: null } }), op, "A");
+      refusesNull(`field $not ${op}`, () => parseFilter({ A: { $not: { [op]: null } } }), op, "A");
+      refusesNull(`top-level $not ${op}`, () => parseFilter({ $not: { A: { [op]: null } } }), op, "A");
+      refusesNull(`$or ${op}`, () => parseFilter({ $or: [{ B: SENTINEL }, { A: { [op]: null } }] }), op, "A");
+      refusesNull(`$and ${op}`, () => parseFilter({ $and: [{ B: SENTINEL }, { A: { [op]: null } }] }), op, "A");
+    }
+  });
+
+  it("DEFECT: W8e: $between / $notBetween with a null bound throws TypeError naming the operator and the field (was BETWEEN :min AND :max with NULL bound: >= NULL / <= NULL)", () => {
+    for (const op of ["$between", "$notBetween"]) {
+      refusesNull(`${op} [null, x]`, () => parseFilter({ A: { [op]: [null, SENTINEL] } }), op, "A");
+      refusesNull(`${op} [x, null]`, () => parseFilter({ A: { [op]: [SENTINEL, null] } }), op, "A");
+      refusesNull(`${op} [null, null]`, () => parseFilter({ A: { [op]: [null, null] } }), op, "A");
+      refusesNull(`field $not ${op}`, () => parseFilter({ A: { $not: { [op]: [null, SENTINEL] } } }), op, "A");
+    }
+  });
+
+  it('DEFECT: W8f: a JSON path { "DOC.x": { $gt | $gte | $lt | $lte: null } } / $between with a null bound throws TypeError (was JSON_VALUE(...) IS NULL: rows with no value matched an ordering comparison)', () => {
+    for (const op of ORDERING) refusesNull(`JSON path ${op}`, () => parseFilter({ "DOC.x": { [op]: null } }), op, "DOC.x");
+    refusesNull("JSON path $between [null, x]", () => parseFilter({ "DOC.x": { $between: [null, SENTINEL] } }), "$between", "DOC.x");
+    refusesNull("JSON path $between [x, null]", () => parseFilter({ "DOC.x": { $between: [SENTINEL, null] } }), "$between", "DOC.x");
+  });
+
+  it("DEFECT: W8g: $elemMatch { $gt | $gte | $lt | $lte: null } (scalars or an element field) throws TypeError (was ?(@ > null) in the JSON path filter)", () => {
+    for (const op of ORDERING) {
+      refusesNull(`$elemMatch scalar ${op}`, () => parseFilter({ TAGS: { $elemMatch: { [op]: null } } }), op, "TAGS");
+      refusesNull(`$elemMatch field ${op}`, () => parseFilter({ ITEMS: { $elemMatch: { qty: { [op]: null } } } }), op, "ITEMS");
+    }
+  });
+
+  it("W8: behaviour lock: null equality stays IS [NOT] NULL on columns, paths and $elemMatch; non-null ordering operands still bind", () => {
+    expect(parseFilter({ A: null }).whereClause).toBe('WHERE "A" IS NULL');
+    expect(parseFilter({ A: { $eq: null } }).whereClause).toBe('WHERE "A" IS NULL');
+    expect(parseFilter({ A: { $ne: null } }).whereClause).toBe('WHERE "A" IS NOT NULL');
+    expect(parseFilter({ "DOC.x": { $eq: null } }).whereClause).toBe(`WHERE JSON_VALUE("DOC", '$.x' RETURNING VARCHAR2(4000)) IS NULL`);
+    expect(parseFilter({ "DOC.x": { $ne: null } }).whereClause).toBe(`WHERE JSON_VALUE("DOC", '$.x' RETURNING VARCHAR2(4000)) IS NOT NULL`);
+    expect(parseFilter({ ITEMS: { $elemMatch: { qty: { $eq: null } } } }).whereClause).toBe(`WHERE JSON_EXISTS("ITEMS", '$[*]?(@.qty == null)')`);
+    for (const op of ORDERING) {
+      const r = parseFilter({ A: { [op]: 0 } });
+      expect(r.whereClause).toMatch(/^WHERE "A" [<>]=? :where_A_0$/);
+      expect(r.binds.where_A_0).toBe(0);
+    }
+    const b = parseFilter({ A: { $between: [0, 1] } });
+    expect(b.whereClause).toBe('WHERE "A" BETWEEN :where_A_min_0 AND :where_A_max_1');
+    expect(b.binds).toEqual({ where_A_min_0: 0, where_A_max_1: 1 });
+  });
+});
