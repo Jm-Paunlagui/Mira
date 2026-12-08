@@ -1332,10 +1332,10 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
   });
 
   // An exclusion that removes every table column leaves the CTE nothing to carry but LVL.
-  // Today a free recursion builds `WITH "org" (, "LVL") AS ( SELECT , 1 AS "LVL" FROM …` (invalid
-  // SQL sent to Oracle), and a joinOn recursion throws CTE_JOIN_NOT_PROJECTED with an empty
-  // column list "()". Both should say the anchor's projection leaves no table column to carry.
-  it("DEFECT: an anchor exclusion that removes every table column throws a TypeError before any SQL", () => {
+  // Before, a free recursion built `WITH "org" (, "LVL") AS ( SELECT , 1 AS "LVL" FROM …` (invalid
+  // SQL sent to Oracle), and a joinOn recursion threw CTE_JOIN_NOT_PROJECTED with an empty
+  // column list "()". Both now say the anchor's projection leaves no table column to carry.
+  it("an anchor exclusion that removes every table column throws a TypeError before any SQL", () => {
     const cols = ["ID", "MGR", "N"];
     const all = { ID: 0, MGR: 0, N: 0 };
     const rec = (project: Record<string, unknown>, recursive: Record<string, unknown>) => () =>

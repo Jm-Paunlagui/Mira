@@ -168,6 +168,8 @@ const oracleMongoWrapperMessages = {
     `[withRecursiveCTE] anchor project().${JSON.stringify(String(key).slice(0, 40))}: a recursive CTE can only carry table columns (value 1); a computed column has no value on the recursive levels. Compute it with .aggregate() on the result.`,
   CTE_PROJECT_UNKNOWN_COLUMN: (col: unknown, t: unknown) =>
     `[withRecursiveCTE] anchor project().${JSON.stringify(String(col).slice(0, 40))}: ${String(t).slice(0, 40)} has no such column (names are matched exactly as USER_TAB_COLUMNS stores them, usually upper case).`,
+  CTE_ANCHOR_NOTHING_CARRIED: (t: unknown) =>
+    `[withRecursiveCTE] The anchor's projection leaves no table column to carry: its exclusion removes every column of ${JSON.stringify(String(t).slice(0, 40))}. Keep at least one column (drop it from the exclusion, or project the columns you want with value 1).`,
   CTE_JOIN_NOT_PROJECTED: (col: unknown, cols: string[]) =>
     `[withRecursiveCTE] joinOn uses the parent's ${JSON.stringify(String(col).slice(0, 40))}, which is not among the anchor's projected columns (${cols.join(", ")}). Add it to project().`,
   CTE_SET_NOT_PROJECTED: (col: unknown) =>

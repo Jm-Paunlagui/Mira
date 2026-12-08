@@ -259,7 +259,12 @@ function _anchorShape(anchor: QueryBuilder, colNames: string[]): { cols: string[
   const proj = buildProjection(projection);
   // Exclusion first: QueryBuilder resets an exclusion's select to *, even next to a $subquery.
   // Plain find() then deletes the excluded keys from every row: the CTE carries the same columns.
-  if (proj.isExclusion) return { cols: colNames.filter((c) => !proj.excludedCols.includes(c)), select: null };
+  // An exclusion of every table column leaves only LVL: refuse it (it built "SELECT , 1 AS "LVL"").
+  if (proj.isExclusion) {
+    const cols = colNames.filter((c) => !proj.excludedCols.includes(c));
+    if (cols.length === 0) throw new TypeError(MSG.CTE_ANCHOR_NOTHING_CARRIED(anchor.tableName));
+    return { cols, select: null };
+  }
   if (proj.columns === "*") return { cols: colNames, select: null };
   const entries = Object.entries(projection as Record<string, unknown>);
   // typeof null === "object": buildProjection selects null-valued keys, so they are rejected too.
