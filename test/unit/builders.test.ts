@@ -1331,6 +1331,31 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     for (const p of [{ ID: true }, {}]) expect(build(p).cols).toEqual(cols);
   });
 
+  // An exclusion that removes every table column leaves the CTE nothing to carry but LVL.
+  // Today a free recursion builds `WITH "org" (, "LVL") AS ( SELECT , 1 AS "LVL" FROM …` (invalid
+  // SQL sent to Oracle), and a joinOn recursion throws CTE_JOIN_NOT_PROJECTED with an empty
+  // column list "()". Both should say the anchor's projection leaves no table column to carry.
+  it("DEFECT: an anchor exclusion that removes every table column throws a TypeError before any SQL", () => {
+    const cols = ["ID", "MGR", "N"];
+    const all = { ID: 0, MGR: 0, N: 0 };
+    const rec = (project: Record<string, unknown>, recursive: Record<string, unknown>) => () =>
+      withRecursiveCTE(db, "org", { anchor: c.find({}).project(project as never), recursive: { collection: "T_U", ...recursive } as never })._buildSQL(cols);
+    const cases: Array<[string, () => unknown]> = [
+      ["free, while $prior.LVL", rec(all, { joinOn: {}, while: { $lt: ["$prior.LVL", 3] } })],
+      ["free, while child column", rec(all, { joinOn: {}, while: { $lt: ["$N", 3] } })],
+      ["free, plus a key that is no column", rec({ ...all, ZZ: 0 }, { joinOn: {}, while: { $lt: ["$prior.LVL", 3] } })],
+      ["joinOn", rec(all, { joinOn: { MGR: "$org.ID" } })],
+    ];
+    const got = cases.map(([label, f]) => {
+      try {
+        return { label, sql: (f() as { sql: string }).sql, isTypeError: false, message: "built SQL" };
+      } catch (e) {
+        return { label, sql: null, isTypeError: e instanceof TypeError, message: String((e as Error).message) };
+      }
+    });
+    expect(got).toEqual(cases.map(([label]) => ({ label, sql: null, isTypeError: true, message: expect.stringMatching(/projection leaves no table column to carry/) })));
+  });
+
   // The unprojected anchor's SELECT list is put in with a string replacement, so "$&" / "$$"
   // inside a column name were read as replacement patterns ("$&" → the matched "SELECT * FROM").
   it('"$&" / "$$" in a column name reach the unprojected anchor verbatim', () => {
