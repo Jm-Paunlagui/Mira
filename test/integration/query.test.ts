@@ -464,7 +464,7 @@ describe("integration: ordering comparison with null in a filter (W8)", () => {
   const nullOrder = (op: string, col: string) =>
     new RegExp(`^(?=[\\s\\S]*${op.replace("$", "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
 
-  it('DEFECT: W8d: countDocuments({ AGE: { $gt | $gte | $lt | $lte: null } }) and find() are refused (Oracle counted 0: "AGE" > NULL is never true)', async () => {
+  it('W8d: countDocuments({ AGE: { $gt | $gte | $lt | $lte: null } }) and find() are refused (Oracle counted 0: "AGE" > NULL is never true)', async () => {
     // Today: every count is 0, no error.
     for (const op of ["$gt", "$gte", "$lt", "$lte"]) {
       await expect((async () => users.countDocuments({ AGE: { [op]: null } }))()).rejects.toThrow(nullOrder(op, "AGE"));
@@ -472,7 +472,7 @@ describe("integration: ordering comparison with null in a filter (W8)", () => {
     }
   });
 
-  it("DEFECT: W8e: countDocuments({ AGE: { $between: [null, 40] } }) is refused (Oracle counted 0: AGE >= NULL is never true)", async () => {
+  it("W8e: countDocuments({ AGE: { $between: [null, 40] } }) is refused (Oracle counted 0: AGE >= NULL is never true)", async () => {
     // Today: 0 with no error, though 7 users are 40 or younger. $notBetween [null, 40] counts 3
     // (AGE > 40 only: NOT (AGE >= NULL AND AGE <= 40) is unknown for every other row).
     await expect((async () => users.countDocuments({ AGE: { $between: [null, 40] } }))()).rejects.toThrow(nullOrder("$between", "AGE"));

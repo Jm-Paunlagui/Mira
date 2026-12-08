@@ -629,6 +629,12 @@ function _buildGroup(group: Record<string, DslSpec>, source: string, having: Rec
       const aggExpr = (Object.hasOwn(aliasToExpr, col) ? aliasToExpr[col] : undefined) || quoteIdentifier(col.toUpperCase());
       for (const [op, val] of Object.entries(cond)) {
         if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_HAVING_UNKNOWN_OPERATOR(col, op));
+        // A bound NULL never compares: $eq / $ne null are IS [NOT] NULL, an ordering operator is refused.
+        if (val === null) {
+          if (op !== "$eq" && op !== "$ne") throw new TypeError(MSG.NULL_ORDERING(op, col));
+          havingParts.push(`${aggExpr} ${op === "$eq" ? "IS NULL" : "IS NOT NULL"}`);
+          continue;
+        }
         const bname = counter.next("having");
         binds[bname] = val;
         const sqlOp = COND_OPS[op];
@@ -987,7 +993,8 @@ function _fieldRefOrBind(val: unknown, binds: Record<string, unknown>, counter: 
  *   true                    → 1=1 (always)
  *   { $gt: [a, b] }         → a > b (expression form); $and / $or (non-empty list) / $not combine
  *   { COL: { $gt: v } }     → "COL" > :cond_N ("$COL" as the key names the column too)
- *   { COL: { $eq: null } }  → "COL" IS NULL ($ne → IS NOT NULL), nothing bound
+ *   { COL: { $eq: null } }  → "COL" IS NULL ($ne → IS NOT NULL), nothing bound; { $eq: [null, "$COL"] } the same
+ *   { COL: { $gt: null } }, { $gt: ["$COL", null] } → TypeError (an ordering comparison with NULL is never true)
  *   { COL: v } (v a scalar, Date or Uint8Array/Buffer) → "COL" = :cond_N
  * Anything else throws a TypeError (it used to be read as 1=1 or as a column named after the operator).
  */
@@ -1003,6 +1010,13 @@ function _buildCondExpr(cond: DslSpec, binds: Record<string, unknown>, counter: 
   if (cmp && Array.isArray(v)) {
     if (v.length !== 2) throw new Error(MSG.PIPELINE_EXPRESSION_ARGS(k, "two operands"));
     if (v[1] === null && (k === "$eq" || k === "$ne")) return `${_fieldRefOrBind(v[0], binds, counter)} ${k === "$eq" ? "IS NULL" : "IS NOT NULL"}`;
+    // null on the left reads the same: { $eq: [null, "$D"] } is "D" IS NULL, never NULL = "D".
+    if (v[0] === null && (k === "$eq" || k === "$ne")) return `${_fieldRefOrBind(v[1], binds, counter)} ${k === "$eq" ? "IS NULL" : "IS NOT NULL"}`;
+    // An ordering comparison with NULL is never true: refuse it, naming the other operand's column.
+    if (v[0] === null || v[1] === null) {
+      const other = v[0] === null ? v[1] : v[0];
+      throw new TypeError(MSG.NULL_ORDERING(k, typeof other === "string" && other.startsWith("$") ? other.slice(1) : "an expression"));
+    }
     return `${_fieldRefOrBind(v[0], binds, counter)} ${cmp} ${_fieldRefOrBind(v[1], binds, counter)}`;
   }
   if ((k === "$and" || k === "$or") && Array.isArray(v) && v.length > 0) {
@@ -1023,6 +1037,7 @@ function _buildCondExpr(cond: DslSpec, binds: Record<string, unknown>, counter: 
     if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_COND_UNKNOWN_OPERATOR(op));
     // "= :b" bound to NULL is never true: test NULL with IS [NOT] NULL, as the expression form does.
     if (val === null && (op === "$eq" || op === "$ne")) return `${fref} ${op === "$eq" ? "IS NULL" : "IS NOT NULL"}`;
+    if (val === null) throw new TypeError(MSG.NULL_ORDERING(op, k.startsWith("$") ? k.slice(1) : k));
     const bname = counter.next("cond");
     binds[bname] = val;
     return `${fref} ${COND_OPS[op]} :${bname}`;
