@@ -100,7 +100,7 @@ describe("unit: pipeline conditions (M-22)", () => {
     expect(agg([g, { $having: { t: { $gte: 2 } } }]).sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R" HAVING SUM("A") >= :having_0');
   });
 
-  it("DEFECT: M-22e: { COL: { $eq: null } } / { COL: { $ne: null } } build IS NULL / IS NOT NULL with no bind (was = :cond_0 / <> :cond_0 bound to NULL: never true)", () => {
+  it("M-22e: { COL: { $eq: null } } / { COL: { $ne: null } } build IS NULL / IS NOT NULL with no bind (was = :cond_0 / <> :cond_0 bound to NULL: never true)", () => {
     const eq = agg(cond({ D: { $eq: null } }));
     expect(eq.sql).toBe('SELECT CASE WHEN "D" IS NULL THEN :agg_0 ELSE :agg_1 END AS "X" FROM "T"');
     expect(eq.binds).toEqual({ agg_0: 1, agg_1: 0 });
@@ -118,7 +118,7 @@ describe("unit: pipeline conditions (M-22)", () => {
     expect(agg(cond({ $ne: ["$D", null] })).sql).toBe(ne.sql);
   });
 
-  it("DEFECT: M-22f: a Buffer / Uint8Array operand in a simple condition is bound as a value (was PIPELINE_COND_SEVERAL: its byte indexes read as operators)", () => {
+  it("M-22f: a Buffer / Uint8Array operand in a simple condition is bound as a value (was PIPELINE_COND_SEVERAL: its byte indexes read as operators)", () => {
     const buf = Buffer.from("ab");
     const r = agg(cond({ D: buf }));
     expect(r.sql).toBe('SELECT CASE WHEN "D" = :cond_0 THEN :agg_1 ELSE :agg_2 END AS "X" FROM "T"');
