@@ -107,7 +107,7 @@ const tx = mira.transaction();
 
 const m = (metric: string, value: number, unit: string, note?: string) => recordMetric({ category: "reliability", metric, value, unit, note });
 
-type PoolStat = { connectionsOpen?: number; connectionsInUse?: number; poolMax?: number };
+type PoolStat = { connectionsOpen?: number; connectionsInUse?: number; poolMax?: number; countsApproximate?: boolean };
 const poolStat = async () => ((await sdb.getPoolStats()).pools.soakDb ?? {}) as PoolStat;
 
 type Session = { key: string; cursors: number };
@@ -148,9 +148,12 @@ function startLagProbe(): () => void {
  * Reads every open session of the soak pool: borrows connectionsOpen connections at
  * once and holds each until all have arrived, so the pool cannot hand one session out
  * twice. Runs only between windows, when no worker holds a connection.
+ * Thick mode reports connectionsOpen as an estimate (countsApproximate): borrow poolMax
+ * instead, which reaches every open session (the warm-up samples fill the pool).
  */
 async function readSessions(): Promise<{ sessions: Session[]; openCursorRows: number }> {
-  const n = Math.max(1, (await poolStat()).connectionsOpen ?? 1);
+  const stat = await poolStat();
+  const n = Math.max(1, (stat.countsApproximate ? stat.poolMax : stat.connectionsOpen) ?? 1);
   let arrived = 0;
   let release!: () => void;
   const all = new Promise<void>((r) => (release = r));
