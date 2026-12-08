@@ -1181,6 +1181,62 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     expect(withRecursiveCTE(db, "org", { anchor: dotStar as never, recursive: { collection: "X", joinOn: { M: "$org.ID" } } })._buildSQL(["ID"]).sql).toContain('SELECT t0."ID", 1 AS "LVL" FROM X');
   });
 
+  it("DEFECT: M-23: a projected anchor carries only its columns (table order) + LVL", () => {
+    const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project({ MGR: 1, ID: 1 }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
+    expect(r._buildSQL(["ID", "N", "MGR"]).sql).toBe(
+      'WITH "org" ("ID", "MGR", "LVL") AS (\n  SELECT t0."ID", t0."MGR", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL\n  UNION ALL\n  SELECT e."ID", e."MGR", o."LVL" + 1 AS "LVL" FROM "T_U" e JOIN "org" o ON e."MGR" = o."ID"\n)\nSELECT * FROM "org"',
+    );
+    // every column, in table order, still needs LVL
+    expect(
+      withRecursiveCTE(db, "org", { anchor: c.find({}).project({ ID: 1, MGR: 1 }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(["ID", "MGR"]).sql,
+    ).toContain('SELECT t0."ID", t0."MGR", 1 AS "LVL" FROM "T_U" t0');
+    // free recursion with set + while, projected
+    const g = withRecursiveCTE(db, "g", {
+      anchor: c.find({}).project({ N: 1, BAL: 1 }),
+      recursive: { collection: "T_U", joinOn: {}, set: { N: { $add: ["$prior.N", 1] }, BAL: "$prior.BAL" }, while: { $lt: ["$prior.N", 3] } },
+    })._buildSQL(["N", "BAL", "INTEREST"]).sql;
+    expect(g).toContain('WITH "g" ("N", "BAL", "LVL") AS (');
+    expect(g).toContain('SELECT t0."N", t0."BAL", 1 AS "LVL" FROM "T_U" t0');
+    expect(g).toContain('SELECT "N", "BAL", "LVL" FROM "g"');
+    expect(g).not.toContain("INTEREST");
+  });
+
+  it("DEFECT: M-23: anchors a recursive CTE cannot carry throw a TypeError before any SQL", () => {
+    const build = (project: Record<string, unknown>, joinOn: Record<string, string> = { MGR: "$org.ID" }, set?: Record<string, unknown>) => () =>
+      withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(project as never), recursive: { collection: "T_U", joinOn, ...(set ? { set } : {}) } })._buildSQL(["ID", "MGR"]);
+    expect(build({ ID: 1, K: { $subquery: { collection: "T_U" } } })).toThrow(TypeError);
+    expect(build({ ID: 1, K: { $subquery: { collection: "T_U" } } })).toThrow(/anchor project\(\)\.K/);
+    expect(build({ ID: 1, K: null })).toThrow(TypeError);
+    expect(build({ ID: 1, K: null })).toThrow(/anchor project\(\)\.K/);
+    expect(build({ id: 1 })).toThrow(TypeError);
+    expect(build({ id: 1 })).toThrow(/project\(\)\.id: T_U has no such column/);
+    expect(build({ ID: 1 }, { MGR: "$org.MGR" })).toThrow(TypeError);
+    expect(build({ ID: 1 }, { MGR: "$org.MGR" })).toThrow(/joinOn uses the parent's MGR/);
+    expect(build({ ID: 1 }, { MGR: "$org.ID" }, { MGR: "$prior.MGR" })).toThrow(TypeError);
+    expect(build({ ID: 1 }, { MGR: "$org.ID" }, { MGR: "$prior.MGR" })).toThrow(/set\.MGR: the anchor's project\(\) leaves/);
+    const withInclude = { tableName: "T_U", _projection: null, _includes: [{ name: "x" }], _buildSQL: () => ({ sql: "SELECT t0.* FROM X t0", binds: {} }) };
+    const inc = () => withRecursiveCTE(db, "org", { anchor: withInclude as never, recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(["ID", "MGR"]);
+    expect(inc).toThrow(TypeError);
+    expect(inc).toThrow(/include\(\)/);
+  });
+
+  it("M-23: projections that already build valid SQL are unchanged (exclusion, nothing selectable)", () => {
+    const cols = ["ID", "N", "MGR"];
+    const build = (anchor: ReturnType<typeof c.find>) => withRecursiveCTE(db, "org", { anchor, recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(cols).sql;
+    const base = build(c.find({ MGR: null }));
+    for (const p of [{ N: 0 }, { ID: 1, N: 0 }, { ID: true }, {}, { ID: 1, K: { $subquery: { collection: "T_U" } }, N: 0 }])
+      expect(build(c.find({ MGR: null }).project(p as never))).toBe(base);
+  });
+
+  it("DEFECT: E2: table columns named like Object.prototype members are plain columns", () => {
+    const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
+    expect(r._buildSQL(["ID", "MGR", "constructor", "toString", "__proto__"]).sql).toContain(
+      'SELECT e."ID", e."MGR", e."constructor", e."toString", e."__proto__", o."LVL" + 1 AS "LVL"',
+    );
+    const s = withRecursiveCTE(db, "org", { anchor: c.find({}), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" }, set: { toString: "$prior.toString" } } })._buildSQL(["ID", "MGR", "toString"]).sql;
+    expect(s).toContain('o."toString", o."LVL" + 1');
+  });
+
   it("set operations: UNION / UNION ALL / INTERSECT / MINUS, bind remapping, sort/skip/limit", () => {
     const u = OracleCollection.union(c.find({ A: 1 }), c.find({ A: 2 }));
     const { sql, binds } = u._buildSQL();
