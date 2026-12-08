@@ -41,7 +41,7 @@ const outcome = async (t: string, p: unknown[]): Promise<{ rows?: unknown[]; err
 };
 
 describe("integration: pipeline conditions that returned every row (M-22)", () => {
-  it('DEFECT: M-22a/d: a $cond.if that is not a condition is refused (Oracle took "then" for every row)', async () => {
+  it('M-22a/d: a $cond.if that is not a condition is refused (Oracle took "then" for every row)', async () => {
     for (const x of ["$STATUS", "active", {}, false, { $and: [] }]) {
       const o = await outcome(U, [{ $group: { _id: null, N: { $sum: { $cond: { if: x, then: 1, else: 0 } } } } }]);
       expect(o.rows).toBeUndefined();
@@ -49,7 +49,7 @@ describe("integration: pipeline conditions that returned every row (M-22)", () =
     }
   });
 
-  it("DEFECT: M-22b: a scalar $having is refused (Oracle returned every group)", async () => {
+  it("M-22b: a scalar $having is refused (Oracle returned every group)", async () => {
     const o = await outcome(U, [{ $group: { _id: "$CITY", N: { $count: "*" } } }, { $having: { N: 3 } }]);
     expect(o.rows).toBeUndefined();
     expect(o.error).toBeInstanceOf(TypeError);
@@ -58,7 +58,7 @@ describe("integration: pipeline conditions that returned every row (M-22)", () =
     expect(rows).toHaveLength(2);
   });
 
-  it("DEFECT: M-22c: a Date operand in $cond matches only the row with that timestamp", async () => {
+  it("M-22c: a Date operand in $cond matches only the row with that timestamp", async () => {
     const rows = await coll(EV).aggregate([
       { $project: { ID: 1, HIT: { $cond: { if: { AT: new Date(Date.UTC(2026, 2, 2)) }, then: 1, else: 0 } } } },
       { $sort: { ID: 1 } },
@@ -68,7 +68,7 @@ describe("integration: pipeline conditions that returned every row (M-22)", () =
 });
 
 describe("integration: $merge column names", () => {
-  it('DEFECT: $merge updates a matched row\'s "constructor" and "toString" columns', async () => {
+  it('$merge updates a matched row\'s "constructor" and "toString" columns', async () => {
     await coll(MS).aggregate([{ $merge: { into: MD, on: { ID: "ID" }, fields: ["ID", "constructor", "toString"] } }] as never);
     const r = await rawExec<{ C: number; S: number }>('SELECT "constructor" AS C, "toString" AS S FROM "MIRA_PC_MDST" WHERE "ID" = 1');
     expect(r.rows?.[0]).toEqual({ C: 10, S: 20 });

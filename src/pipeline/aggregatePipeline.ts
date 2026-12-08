@@ -619,18 +619,19 @@ function _buildGroup(group: Record<string, DslSpec>, source: string, having: Rec
 
   // HAVING
   if (having) {
+    // A scalar $having (or a scalar per alias) used to be skipped, so every group came back.
+    if (typeof having !== "object" || Array.isArray(having) || having instanceof Date) throw new TypeError(MSG.PIPELINE_HAVING_VALUE_INVALID("$having", having));
     const havingParts: string[] = [];
     for (const [col, cond] of Object.entries(having)) {
+      if (cond === null || typeof cond !== "object" || Array.isArray(cond) || cond instanceof Date || Object.keys(cond).length === 0) throw new TypeError(MSG.PIPELINE_HAVING_VALUE_INVALID(`$having.${col}`, cond));
       // Use the aggregate expression instead of the alias
       const aggExpr = aliasToExpr[col] || quoteIdentifier(col.toUpperCase());
-      if (typeof cond === "object") {
-        for (const [op, val] of Object.entries(cond)) {
-          if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_HAVING_UNKNOWN_OPERATOR(col, op));
-          const bname = counter.next("having");
-          binds[bname] = val;
-          const sqlOp = COND_OPS[op];
-          havingParts.push(`${aggExpr} ${sqlOp} :${bname}`);
-        }
+      for (const [op, val] of Object.entries(cond)) {
+        if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_HAVING_UNKNOWN_OPERATOR(col, op));
+        const bname = counter.next("having");
+        binds[bname] = val;
+        const sqlOp = COND_OPS[op];
+        havingParts.push(`${aggExpr} ${sqlOp} :${bname}`);
       }
     }
     if (havingParts.length > 0) {
@@ -981,48 +982,49 @@ function _fieldRefOrBind(val: unknown, binds: Record<string, unknown>, counter: 
 }
 
 /**
- * Build a SQL condition for $cond expressions.
- * { $amount: { $gt: 100 } } → '"amount" > :cond_0'
+ * Build a SQL condition for $cond / $switch / $matchRecognize define / a recursive while.
+ *   true                    → 1=1 (always)
+ *   { $gt: [a, b] }         → a > b (expression form); $and / $or (non-empty list) / $not combine
+ *   { COL: { $gt: v } }     → "COL" > :cond_N ("$COL" as the key names the column too)
+ *   { COL: v } (v a scalar or Date) → "COL" = :cond_N
+ * Anything else throws a TypeError (it used to be read as 1=1 or as a column named after the operator).
  */
 function _buildCondExpr(cond: DslSpec, binds: Record<string, unknown>, counter: Counter): string {
+  if (cond === true) return "1=1";
+  if (cond === null || typeof cond !== "object" || Array.isArray(cond) || cond instanceof Date || Object.keys(cond).length === 0) throw new TypeError(MSG.PIPELINE_COND_INVALID(cond));
+  const entries = Object.entries(cond);
+  if (entries.length > 1) throw new TypeError(MSG.PIPELINE_COND_SEVERAL);
+  const [k, v] = entries[0];
   // Expression form (MongoDB $expr style): { $gt: [a, b] } compares two operands,
   // each a column, a nested expression or a literal; $and / $or / $not combine.
-  if (cond && typeof cond === "object" && !Array.isArray(cond) && Object.keys(cond).length === 1) {
-    const [k, v] = Object.entries(cond)[0];
-    const cmp = Object.hasOwn(COND_OPS, k) ? COND_OPS[k] : undefined;
-    if (cmp && Array.isArray(v)) {
-      if (v.length !== 2) throw new Error(MSG.PIPELINE_EXPRESSION_ARGS(k, "two operands"));
-      if (v[1] === null && (k === "$eq" || k === "$ne")) return `${_fieldRefOrBind(v[0], binds, counter)} ${k === "$eq" ? "IS NULL" : "IS NOT NULL"}`;
-      return `${_fieldRefOrBind(v[0], binds, counter)} ${cmp} ${_fieldRefOrBind(v[1], binds, counter)}`;
-    }
-    if ((k === "$and" || k === "$or") && Array.isArray(v) && v.length > 0) {
-      return `(${v.map((c) => _buildCondExpr(c, binds, counter)).join(k === "$and" ? " AND " : " OR ")})`;
-    }
-    if (k === "$not") return `NOT (${_buildCondExpr(v, binds, counter)})`;
+  const cmp = Object.hasOwn(COND_OPS, k) ? COND_OPS[k] : undefined;
+  if (cmp && Array.isArray(v)) {
+    if (v.length !== 2) throw new Error(MSG.PIPELINE_EXPRESSION_ARGS(k, "two operands"));
+    if (v[1] === null && (k === "$eq" || k === "$ne")) return `${_fieldRefOrBind(v[0], binds, counter)} ${k === "$eq" ? "IS NULL" : "IS NOT NULL"}`;
+    return `${_fieldRefOrBind(v[0], binds, counter)} ${cmp} ${_fieldRefOrBind(v[1], binds, counter)}`;
   }
+  if ((k === "$and" || k === "$or") && Array.isArray(v) && v.length > 0) {
+    return `(${v.map((c) => _buildCondExpr(c, binds, counter)).join(k === "$and" ? " AND " : " OR ")})`;
+  }
+  if (k === "$not") return `NOT (${_buildCondExpr(v, binds, counter)})`;
+  // An operator with no column ({ $gt: 5 }, { $and: [] }) used to read as a column named "gt", or as 1=1.
+  if (cmp || k === "$and" || k === "$or") throw new TypeError(MSG.PIPELINE_COND_NO_COLUMN(k));
   // Simple condition: { field: { $gt: value } } holds one column and one operator.
-  if (typeof cond === "object") {
-    const entries = Object.entries(cond);
-    if (entries.length > 1) throw new TypeError(MSG.PIPELINE_COND_SEVERAL);
-    for (const [field, ops] of entries) {
-      const fref = _fieldRef(field.startsWith("$") ? field : `$${field}`);
-      if (typeof ops === "object") {
-        const opEntries = Object.entries(ops as Record<string, unknown>);
-        if (opEntries.length > 1) throw new TypeError(MSG.PIPELINE_COND_SEVERAL);
-        for (const [op, val] of opEntries) {
-          if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_COND_UNKNOWN_OPERATOR(op));
-          const bname = counter.next("cond");
-          binds[bname] = val;
-          return `${fref} ${COND_OPS[op]} :${bname}`;
-        }
-      } else {
-        const bname = counter.next("cond");
-        binds[bname] = ops;
-        return `${fref} = :${bname}`;
-      }
-    }
+  const fref = _fieldRef(k.startsWith("$") ? k : `$${k}`);
+  // A Date is a value (equality), not an object of operators: it used to be read as 1=1.
+  if (typeof v === "object" && !(v instanceof Date)) {
+    const opEntries = v === null ? [] : Object.entries(v as Record<string, unknown>);
+    if (opEntries.length === 0) throw new TypeError(MSG.PIPELINE_COND_INVALID(v));
+    if (opEntries.length > 1) throw new TypeError(MSG.PIPELINE_COND_SEVERAL);
+    const [op, val] = opEntries[0];
+    if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_COND_UNKNOWN_OPERATOR(op));
+    const bname = counter.next("cond");
+    binds[bname] = val;
+    return `${fref} ${COND_OPS[op]} :${bname}`;
   }
-  return "1=1";
+  const bname = counter.next("cond");
+  binds[bname] = v;
+  return `${fref} = :${bname}`;
 }
 
 /**
@@ -1132,7 +1134,7 @@ function _buildLateralSub(lj: DslSpec, prevSource: unknown) {
 function _buildMergeStatement(merge: DslSpec, sourceSql: string): string {
   const { into, on, fields, whenMatched = "merge", whenNotMatched = "insert" } = merge ?? {};
   if (!into) throw new Error(MSG.PIPELINE_MERGE_INVALID("into is required"));
-  if (!on || typeof on !== "object" || Object.keys(on).length === 0) throw new Error(MSG.PIPELINE_MERGE_INVALID("on must map at least one target column"));
+  if (!on || typeof on !== "object" || Array.isArray(on) || Object.keys(on).length === 0) throw new Error(MSG.PIPELINE_MERGE_INVALID("on must map at least one target column"));
   if (!Array.isArray(fields) || fields.length === 0) throw new Error(MSG.PIPELINE_MERGE_INVALID("fields must list the columns to write"));
   if (whenMatched !== "merge" && whenMatched !== "keepExisting") throw new Error(MSG.PIPELINE_MERGE_INVALID('whenMatched must be "merge" or "keepExisting"'));
   if (whenNotMatched !== "insert" && whenNotMatched !== "discard") throw new Error(MSG.PIPELINE_MERGE_INVALID('whenNotMatched must be "insert" or "discard"'));
@@ -1140,7 +1142,7 @@ function _buildMergeStatement(merge: DslSpec, sourceSql: string): string {
   const onSql = Object.entries(on as Record<string, string>)
     .map(([t, s]) => `tgt.${quoteIdentifier(t)} = src.${quoteIdentifier(s)}`)
     .join(" AND ");
-  const updatable = (fields as string[]).filter((f) => !(f in on));
+  const updatable = (fields as string[]).filter((f) => !Object.hasOwn(on, f));
   const matched =
     whenMatched === "merge" && updatable.length > 0
       ? ` WHEN MATCHED THEN UPDATE SET ${updatable.map((c) => `tgt.${quoteIdentifier(c)} = src.${quoteIdentifier(c)}`).join(", ")}`

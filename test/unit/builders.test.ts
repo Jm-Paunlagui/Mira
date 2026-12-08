@@ -514,15 +514,15 @@ describe("unit: aggregate pipeline", () => {
     expect(agg([{ $group: { _id: null, n: { $count: "*" } } }]).sql).toBe('SELECT COUNT(*) AS "N" FROM "T"');
   });
 
-  it("$having attaches to the preceding $group; every operator; scalar cond ignored", () => {
+  it("$having attaches to the preceding $group; every operator", () => {
     const { sql, binds } = agg([
       { $group: { _id: "$R", total: { $sum: "$A" } } },
-      { $having: { total: { $gt: 1, $gte: 2, $lt: 3, $lte: 4, $eq: 5, $ne: 6 }, OTHER: { $gt: 0 }, SKIP: 3 } },
+      { $having: { total: { $gt: 1, $gte: 2, $lt: 3, $lte: 4, $eq: 5, $ne: 6 }, OTHER: { $gt: 0 } } },
     ]);
     expect(sql).toContain('HAVING SUM("A") > :having_0 AND SUM("A") >= :having_1 AND SUM("A") < :having_2');
     expect(sql).toContain('"OTHER" > :having_6');
     expect(Object.keys(binds)).toHaveLength(7);
-    expect(agg([{ $group: { _id: "$R" } }, { $having: { X: 1 } }]).sql).not.toContain("HAVING");
+    expect(() => agg([{ $group: { _id: "$R" } }, { $having: { X: 1 } }])).toThrow(/takes an object of operators/);
     // $having not after a $group cannot be attached → refused
     expect(() => agg([{ $having: { X: { $gt: 1 } } }])).toThrow(/\$having must directly follow a \$group/);
   });
@@ -623,7 +623,7 @@ describe("unit: aggregate pipeline", () => {
           d: { $dateToString: { format: "YYYY'Q", date: "$D" } }, d2: { $dateToString: { date: "$D" } },
           cnd: { $cond: { if: { A: { $gte: 10 } }, then: "VIP", else: "$B" } },
           cnd2: { $cond: { if: { $A: 5 }, then: 1, else: 0 } },
-          cnd3: { $cond: { if: "nope", then: 1, else: 0 } },
+          cnd3: { $cond: { if: true, then: 1, else: 0 } },
           inl: { $ifNull: ["$N", "anon"] }, inl1: { $ifNull: "$N" },
           sz: { $size: "$ARR" },
           w: { $window: { fn: "ROW_NUMBER" } },
