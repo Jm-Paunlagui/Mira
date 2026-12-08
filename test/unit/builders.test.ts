@@ -266,6 +266,60 @@ describe("unit: parseFilter", () => {
     expect(parseFilter({ SAL: { $subquery: { collection: "E", where: { D: "$outer.D" } } } }).whereClause).toContain('t0."D"');
   });
 
+  // M-07: a field-level $subquery with no comparison operator emits the subquery
+  // ITSELF as a condition. Oracle 19c rejects that (ORA-00936 / ORA-00920); the
+  // live DEFECT test in test/integration/defects.test.ts records what 23ai does.
+  // This lock pins every shape that reaches it today so the phase-2 fix (refuse
+  // with a TypeError) has to change this test on purpose, not by accident.
+  it("M-07 behaviour lock: a bare field-level $subquery is emitted as a bare condition, in every wrapper", () => {
+    const sq = { collection: "E" };
+    const agg = { collection: "E", aggregate: "$max", field: "S" };
+    const shapes: Array<[Record<string, unknown>, string]> = [
+      [{ A: { $subquery: sq } }, 'WHERE (SELECT * FROM "E")'],
+      [{ A: { $subquery: agg } }, 'WHERE (SELECT MAX("S") FROM "E")'],
+      [{ A: { $not: { $subquery: agg } } }, 'WHERE NOT ((SELECT MAX("S") FROM "E"))'],
+      [{ A: { $gt: 1, $subquery: sq } }, 'WHERE ("A" > :where_A_0 AND (SELECT * FROM "E"))'],
+      [{ $not: { A: { $subquery: sq } } }, 'WHERE NOT ((SELECT * FROM "E"))'],
+      [{ $and: [{ A: { $subquery: sq } }] }, 'WHERE ((SELECT * FROM "E"))'],
+      [{ $or: [{ A: { $subquery: sq } }, { B: 1 }] }, 'WHERE ((SELECT * FROM "E") OR "B" = :where_B_0)'],
+      [{ $nor: [{ A: { $subquery: sq } }] }, 'WHERE NOT ((SELECT * FROM "E"))'],
+      [{ A: { $case: [{ when: { B: { $subquery: sq } }, then: 1 }] } }, 'WHERE "A" = CASE WHEN (SELECT * FROM "E") THEN :where_A_then_0 END'],
+    ];
+    for (const [f, sql] of shapes) expect([f, parseFilter(f).whereClause]).toEqual([f, sql]);
+    expect(parseFilter({ A: { $subquery: { collection: "E", where: { D: "$outer.D", X: 1 } } } })).toEqual({
+      whereClause: 'WHERE (SELECT * FROM "E" WHERE "D" = t0."D" AND "X" = :where_sub_X_0)',
+      binds: { where_sub_X_0: 1 },
+    });
+    // Not M-07: these never emit a bare subquery today.
+    expect(() => parseFilter({ $subquery: sq })).toThrow(/Unsupported operator: collection/); // top level: "$subquery" is read as a column name
+    expect(() => parseFilter({ "DOC.a": { $subquery: sq } })).toThrow(/\$subquery is not supported on a JSON path/);
+    expect(() => parseFilter({ DOC: { $elemMatch: { $subquery: sq } } })).toThrow(/\$subquery is not supported in \$elemMatch/);
+    expect(parseFilter({ A: { $eq: { $subquery: sq } } }).whereClause).toBe('WHERE "A" = (SELECT * FROM "E")'); // the supported comparison form
+  });
+
+  it("DEFECT: $options without a sibling $regex is refused (TypeError naming the field), never silently dropped", () => {
+    const V = "imq"; // a recognisable flags value: the message must not echo it
+    const cases: Record<string, unknown>[] = [
+      { A: { $options: V, $not: { $regex: "x" } } }, // today: NOT (REGEXP_LIKE("A", :b)) — case-SENSITIVE
+      { A: { $options: V } }, // today: "WHERE " — an empty WHERE clause
+      { $or: [{ A: { $options: V } }, { B: 1 }] }, // today: "WHERE ( OR "B" = :b)"
+      { A: { $options: V, $like: "x%" } }, // today: flags dropped
+      { A: { $options: V, $gt: 1 } }, // today: flags dropped
+    ];
+    const outcome = cases.map((f) => {
+      try {
+        return `no error: ${JSON.stringify(parseFilter(f))}`;
+      } catch (e) {
+        const msg = (e as Error).message;
+        return e instanceof TypeError && msg.includes('"A"') && msg.includes("$options") && !msg.includes(V) ? "TypeError" : `${(e as Error).constructor.name}: ${msg}`;
+      }
+    });
+    expect(outcome).toEqual(cases.map(() => "TypeError"));
+    // the sibling form stays valid
+    expect(parseFilter({ A: { $regex: "x", $options: V } }).whereClause).toBe('WHERE REGEXP_LIKE("A", :where_A_0, :where_A_opts_1)');
+    expect(parseFilter({ A: { $not: { $regex: "x", $options: V } } }).whereClause).toBe('WHERE NOT (REGEXP_LIKE("A", :where_A_0, :where_A_opts_1))');
+  });
+
   it("$now: true, empty, minus/plus with every unit (database wall-clock time, no session time zone)", () => {
     expect(parseFilter({ T: { $lt: { $now: true } } }).whereClause).toBe('WHERE "T" < CAST(SYSTIMESTAMP AS TIMESTAMP)');
     expect(parseFilter({ T: { $lt: { $now: {} } } }).whereClause).toBe('WHERE "T" < CAST(SYSTIMESTAMP AS TIMESTAMP)');
