@@ -89,6 +89,8 @@ function jsonFieldCondition(field: string, expr: unknown, binds: Binds, counter:
   const parts: string[] = [];
   for (const [op, v] of Object.entries(expr)) {
     if (Object.hasOwn(COMPARE, op)) {
+      // Only $eq / $ne test for null; an ordering comparison with NULL is never true (it used to read as IS NULL).
+      if (v === null && op !== "$eq" && op !== "$ne") throw new TypeError(MSG.NULL_ORDERING(op, field));
       if (v === null) parts.push(`${value("")} IS ${op === "$ne" ? "NOT " : ""}NULL`);
       else parts.push(`${value(v)} ${COMPARE[op]} ${bind(scalarBind(v))}`);
     } else if (op === "$in" || op === "$nin") {
@@ -98,6 +100,7 @@ function jsonFieldCondition(field: string, expr: unknown, binds: Binds, counter:
     } else if (op === "$between") {
       if (!Array.isArray(v) || v.length !== 2) fail(`${field}: $between needs [low, high]`);
       const [lo, hi] = v as unknown[];
+      if (lo === null || hi === null) throw new TypeError(MSG.NULL_ORDERING(op, field));
       parts.push(`${value(lo)} BETWEEN ${bind(scalarBind(lo))} AND ${bind(scalarBind(hi))}`);
     } else if (op === "$exists") {
       parts.push(`${v ? "" : "NOT "}JSON_EXISTS(${col}, '${path}')`);
@@ -136,6 +139,7 @@ function elemMatch(col: string, path: string, field: string, cond: unknown, bind
       return [{ text: `${target} == ${literal(spec)}`, negated: false }];
     }
     return Object.entries(spec).map(([op, v]) => {
+      if (v === null && (op === "$gt" || op === "$gte" || op === "$lt" || op === "$lte")) throw new TypeError(MSG.NULL_ORDERING(op, field));
       if (Object.hasOwn(PATH_COMPARE, op)) return { text: `${target} ${PATH_COMPARE[op]} ${literal(v)}`, negated: false };
       if (op === "$in" || op === "$nin") {
         if (!Array.isArray(v) || v.length === 0) fail(`${field}: ${op} needs a non-empty list`);

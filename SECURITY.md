@@ -4,8 +4,9 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 3.x     | Yes       |
-| 2.x     | No: upgrade to 3.x ([docs/MIGRATION-3.0.md](docs/MIGRATION-3.0.md)) |
+| 4.x     | Yes       |
+| 3.x     | Security fixes only, on the 3.2.x line (latest: 3.2.1, which carries the `buildAnyAllSubquery` injection fix; see CHANGELOG.md, 3.2.1). Security fixes are backported to 3.2.x; no new features or other bug fixes. Upgrade path: 4.x ([docs/MIGRATION-4.0.md](docs/MIGRATION-4.0.md)) |
+| 2.x     | No: upgrade to 4.x ([docs/MIGRATION-3.0.md](docs/MIGRATION-3.0.md), then [docs/MIGRATION-4.0.md](docs/MIGRATION-4.0.md)) |
 
 ## Reporting a vulnerability
 
@@ -30,6 +31,11 @@ Some inputs **are SQL** by design and must come from your code, never from a req
 - `createView(name, "SELECT …")` and `Session.execute(sql)` / migrations' `execute`, which run their text as written
 - column types, `default` and `check` in `createTable` / `alterTable` (checked to be one balanced fragment, but still SQL)
 - `sql.ident(...)` names (checked to be plain identifiers)
+- `explainPlan("SELECT …")` and `createMaterializedView(name, "SELECT …")` in `createPerformance`, which run their text as written
+- the query given to `createView` or `createMaterializedView` as a query builder: DDL cannot take binds, so its filter values are written into the SQL as literals (strings quote-doubled)
+- `pivotValues` in `collection.pivot()` / `buildPivot` (PIVOT `IN` cannot take binds; each value is written as a quote-doubled string literal)
+- `$facet` branch names (written as quote-doubled string literals in the `facet_name` column)
+- the `format` of `$dateToString` (written as a quote-doubled string literal in `TO_CHAR`)
 
 A Mongo-style filter is itself a small query language. **Never pass request input
 straight into a filter.** A body or query string can carry operators
