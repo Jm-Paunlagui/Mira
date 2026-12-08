@@ -1398,17 +1398,17 @@ Name a query, then reference it — like SQL variables.
 const { withCTE } = require("@paunlagui/mira");
 
 const result = await withCTE(db, {
-    activeUsers: users.find({ status: "active" }).project({ id: 1, name: 1 }),
-    recentOrders: orders.find({ year: 2024 }).project({ userId: 1, total: 1 }),
+    activeUsers: users.find({ STATUS: "active" }).project({ ID: 1, NAME: 1 }),
+    recentOrders: orders.find({ ORDER_YEAR: 2024 }).project({ USER_ID: 1, TOTAL: 1 }),
 })
     .from("activeUsers")
     .join({
         from: "recentOrders",
-        localField: "id",
-        foreignField: "userId",
+        localField: "ID",
+        foreignField: "USER_ID",
         joinType: "inner",
     })
-    .sort({ total: -1 })
+    .sort({ TOTAL: -1 })
     .limit(10)
     .toArray();
 ```
@@ -1436,22 +1436,22 @@ const orgChart = await withRecursiveCTE(db, "org", {
 ```js
 // Raw material per dish, quantities multiplied through every recipe level
 await withRecursiveCTE(db, "x", {
-    anchor: bom.find({ parent: { $in: ["CAKE", "PIE"] } }),
+    anchor: bom.find({ PARENT: { $in: ["CAKE", "PIE"] } }), // bom = mira.collection("BOM"): PARENT, CHILD, QTY
     recursive: {
-        collection: "bom",
-        joinOn: { parent: "$x.child" },
-        set: { parent: "$prior.parent", qty: { $mul: ["$prior.qty", "$qty"] } }, // keep the dish, multiply the quantity
+        collection: "BOM",
+        joinOn: { PARENT: "$x.CHILD" },
+        set: { PARENT: "$prior.PARENT", QTY: { $mul: ["$prior.QTY", "$QTY"] } }, // keep the dish, multiply the quantity
     },
-}).aggregate([{ $group: { _id: { dish: "$parent", item: "$child" }, qty: { $sum: "$qty" } } }]);
+}).aggregate([{ $group: { _id: { dish: "$PARENT", item: "$CHILD" }, qty: { $sum: "$QTY" } } }]);
 
 // A loan schedule from a one-row table of terms: each instalment from the previous balance
 await withRecursiveCTE(db, "a", {
-    anchor: terms.find({}),
+    anchor: terms.find({}), // terms = mira.collection("TERMS"): N, BAL, PMT
     recursive: {
-        collection: "terms",
+        collection: "TERMS",
         joinOn: {}, // no join: the row recurses on itself — needs `while`
-        set: { n: { $add: ["$prior.n", 1] }, bal: { $subtract: ["$prior.bal", { $subtract: ["$pmt", { $round: { $mul: ["$prior.bal", 0.0075] } }] }] } },
-        while: { $lt: ["$prior.n", 12] },
+        set: { N: { $add: ["$prior.N", 1] }, BAL: { $subtract: ["$prior.BAL", { $subtract: ["$PMT", { $round: { $mul: ["$prior.BAL", 0.0075] } }] }] } },
+        while: { $lt: ["$prior.N", 12] },
     },
 }).toArray();
 ```
@@ -1486,11 +1486,11 @@ Oracle's native syntax for tree traversal (alternative to recursive CTEs):
 
 ```js
 const orgTree = await employees.connectBy({
-    startWith: { managerId: null }, // Root nodes
-    connectBy: { managerId: "$PRIOR id" }, // PRIOR id = parent's ID
+    startWith: { MANAGER_ID: null }, // Root nodes
+    connectBy: { MANAGER_ID: "$PRIOR ID" }, // PRIOR ID = parent's ID
     includeLevel: true, // Add LEVEL pseudo-column
-    includePath: true, // Add SYS_CONNECT_BY_PATH
-    orderSiblings: { name: 1 }, // Sort siblings alphabetically
+    includePath: true, // Add SYS_CONNECT_BY_PATH (of NAME unless pathColumn says otherwise)
+    orderSiblings: { NAME: 1 }, // Sort siblings alphabetically
     maxLevel: 5, // Maximum depth
 });
 ```
@@ -1531,8 +1531,8 @@ await invoices.aggregate([
 
 // A tree as a stage: every manager with the salary of their whole team
 await employees.aggregate([
-    { $connectBy: { connectBy: { manager_id: "$PRIOR id" }, root: "id" } },
-    { $group: { _id: "$ROOT_ID", team: { $sum: "$salary" } } },
+    { $connectBy: { connectBy: { MANAGER_ID: "$PRIOR ID" }, root: "ID" } },
+    { $group: { _id: "$ROOT_ID", team: { $sum: "$SALARY" } } },
 ]);
 ```
 

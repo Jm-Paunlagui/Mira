@@ -5,7 +5,7 @@
 | Version | Supported |
 | ------- | --------- |
 | 4.x     | Yes       |
-| 3.x     | Upgrade to 4.x ([docs/MIGRATION-4.0.md](docs/MIGRATION-4.0.md)). If you stay on 3.x, use 3.2.1 or later: it carries the `buildAnyAllSubquery` injection fix (see CHANGELOG.md, 3.2.1). |
+| 3.x     | Security fixes only, on the 3.2.x line (latest: 3.2.1, which carries the `buildAnyAllSubquery` injection fix; see CHANGELOG.md, 3.2.1). Security fixes are backported to 3.2.x; no new features or other bug fixes. Upgrade path: 4.x ([docs/MIGRATION-4.0.md](docs/MIGRATION-4.0.md)) |
 | 2.x     | No: upgrade to 4.x ([docs/MIGRATION-3.0.md](docs/MIGRATION-3.0.md), then [docs/MIGRATION-4.0.md](docs/MIGRATION-4.0.md)) |
 
 ## Reporting a vulnerability
