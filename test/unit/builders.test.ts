@@ -1311,6 +1311,67 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
       expect(build(c.find({ MGR: null }).project(p as never))).toBe(base);
   });
 
+  // Plain find() honours an exclusion (SELECT * then the excluded keys deleted from every row);
+  // the recursive CTE ignored it and returned the excluded column on every level.
+  it("DEFECT: an exclusion project() on the anchor drops those columns, as plain find() does", () => {
+    const cols = ["ID", "N", "MGR"];
+    const build = (p: Record<string, unknown>) =>
+      withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(p as never), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(cols);
+    // Exclusion (with or without inclusion / computed keys next to it): plain find() returns every column but N.
+    for (const p of [{ N: 0 }, { ID: 1, N: 0 }, { ID: 1, K: { $subquery: { collection: "T_U" } }, N: 0 }]) {
+      const b = build(p);
+      expect(b.cols).toEqual(["ID", "MGR"]);
+      expect(b.sql).toContain('WITH "org" ("ID", "MGR", "LVL") AS (');
+      expect(b.sql).toContain('SELECT t0."ID", t0."MGR", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL');
+      expect(b.sql).toContain('SELECT e."ID", e."MGR", o."LVL" + 1 AS "LVL" FROM "T_U" e JOIN "org" o ON e."MGR" = o."ID"');
+      expect(b.sql).not.toContain('"N"');
+    }
+    // Nothing selectable: plain find() returns every column, so the CTE carries every column.
+    for (const p of [{ ID: true }, {}]) expect(build(p).cols).toEqual(cols);
+  });
+
+  // The unprojected anchor's SELECT list is put in with a string replacement, so "$&" / "$$"
+  // inside a column name were read as replacement patterns ("$&" → the matched "SELECT * FROM").
+  it('DEFECT: "$&" / "$$" in a column name reach the unprojected anchor verbatim', () => {
+    const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
+    const sql = r._buildSQL(["ID", "MGR", "A$&B", "X$$Y"]).sql;
+    expect(sql).toContain('SELECT t0."ID", t0."MGR", t0."A$&B", t0."X$$Y", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL');
+    expect(sql).not.toContain("ASELECT");
+  });
+
+  // A projected anchor's CTE has only its columns + LVL: o."X" / ORDER BY "X" for any other
+  // column is ORA-00904 at Oracle. Refuse it like joinOn / set keys (CTE_*_NOT_PROJECTED).
+  it("DEFECT: a projected anchor refuses $prior / sort on a column it does not carry (TypeError, not ORA-00904)", () => {
+    const cols = ["ID", "MGR", "SALARY"];
+    const rec = (project: Record<string, unknown>, extra: Record<string, unknown> = {}, joinOn: Record<string, string> = { MGR: "$org.ID" }) =>
+      withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(project as never), recursive: { collection: "T_U", joinOn, ...extra } });
+    const P = { ID: 1, MGR: 1 };
+    const refused: Array<[string, () => unknown]> = [
+      ["set $prior", () => rec(P, { set: { MGR: "$prior.SALARY" } })._buildSQL(cols)],
+      ["set nested $prior", () => rec(P, { set: { MGR: { $add: ["$prior.SALARY", 1] } } })._buildSQL(cols)],
+      ["while $prior", () => rec(P, { while: { $lt: ["$prior.SALARY", 5] } })._buildSQL(cols)],
+      ["free while $prior", () => rec(P, { while: { $lt: ["$prior.SALARY", 5] } }, {})._buildSQL(cols)],
+      ["sort", () => rec(P).sort({ LVL: 1, SALARY: 1 })._buildSQL(cols)],
+      ["exclusion + sort", () => rec({ SALARY: 0 }).sort({ SALARY: 1 })._buildSQL(cols)],
+      ["exclusion + while $prior", () => rec({ SALARY: 0 }, { while: { $lt: ["$prior.SALARY", 5] } })._buildSQL(cols)],
+    ];
+    for (const [label, f] of refused) {
+      let err: unknown = null;
+      try {
+        f();
+      } catch (e) {
+        err = e;
+      }
+      expect({ label, isTypeError: err instanceof TypeError }).toEqual({ label, isTypeError: true });
+      expect(String((err as Error).message)).toContain("SALARY");
+    }
+    // Still allowed: LVL, projected columns, and the child row's own columns ("$X" → e."X", the table).
+    expect(rec(P, { while: { $lt: ["$prior.LVL", 5] } })._buildSQL(cols).sql).toContain('WHERE o."LVL" < :rw_');
+    expect(rec(P, { while: { $lt: ["$prior.ID", 5] }, set: { MGR: "$prior.MGR" } })._buildSQL(cols).sql).toContain('WHERE o."ID" < :rw_');
+    expect(rec(P, { while: { $lt: ["$SALARY", 5] } })._buildSQL(cols).sql).toContain('WHERE e."SALARY" < :rw_');
+    expect(rec(P).sort({ LVL: 1, ID: -1 })._buildSQL(cols).sql).toContain('ORDER BY "LVL" ASC, "ID" DESC');
+  });
+
   it("E2: table columns named like Object.prototype members are plain columns", () => {
     const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
     expect(r._buildSQL(["ID", "MGR", "constructor", "toString", "__proto__"]).sql).toContain(

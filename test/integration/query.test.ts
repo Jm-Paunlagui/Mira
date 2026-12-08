@@ -3,7 +3,7 @@
  * against the live MIRA schema.
  */
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { OracleCollection, QueryBuilder, Transaction, withCTE, withRecursiveCTE } from "../../src";
+import { OracleCollection, QueryBuilder, Transaction, onQuery, withCTE, withRecursiveCTE } from "../../src";
 import { db, coll, createUsers, createOrders, createEmployees, dropIfExists, rawExec, sleep, USERS } from "../helpers/db";
 
 const U = "MIRA_IQ_USERS";
@@ -166,6 +166,39 @@ describe("integration: CTEs and set operations", () => {
       .aggregate([{ $match: { LVL: 3 } }, { $sort: { ID: 1 } }]);
     expect(lvl3.map((r) => [Number(r.ID), Number(r.SALARY)])).toEqual([[4, 120], [5, 130], [6, 100]]);
     expect(Object.keys(lvl3[0]).sort()).toEqual(["ID", "LVL", "MANAGER_ID", "SALARY"]);
+  });
+
+  it("DEFECT: an exclusion project() on the anchor drops the column, as plain find() does", async () => {
+    const rows = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project({ SALARY: 0 }), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
+      .sort({ LVL: 1, NAME: 1 })
+      .toArray<Record<string, unknown>>();
+    expect(rows.map((r) => [r.NAME, Number(r.LVL)])).toEqual([["CEO", 1], ["CFO", 2], ["CTO", 2], ["Acct", 3], ["Dev1", 3], ["Dev2", 3]]);
+    expect(Object.keys(rows[0])).not.toContain("SALARY");
+    // Same column set as plain find() with the same projection, plus LVL.
+    for (const p of [{ SALARY: 0 }, { ID: 1, SALARY: 0 }, { ID: true }, {}]) {
+      const plain = await emp.find({ MANAGER_ID: null }).project(p as never).toArray<Record<string, unknown>>();
+      const cte = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project(p as never), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
+        .toArray<Record<string, unknown>>();
+      expect({ p, keys: Object.keys(cte[0]).sort() }).toEqual({ p, keys: [...Object.keys(plain[0]), "LVL"].sort() });
+    }
+  });
+
+  it("DEFECT: a projected anchor refuses $prior / sort on a column it does not carry before the CTE is sent (was ORA-00904)", async () => {
+    const anchor = () => emp.find({ MANAGER_ID: null }).project({ ID: 1, NAME: 1, MANAGER_ID: 1 });
+    const runs = [
+      () => withRecursiveCTE(db, "ORG", { anchor: anchor(), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" }, while: { $lt: ["$prior.SALARY", 1000] } } }).toArray(),
+      () => withRecursiveCTE(db, "ORG", { anchor: anchor(), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" }, set: { NAME: "$prior.DEPT" } } }).toArray(),
+      () => withRecursiveCTE(db, "ORG", { anchor: anchor(), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } }).sort({ SALARY: -1 }).toArray(),
+    ];
+    const sent: string[] = [];
+    const stop = onQuery((e) => sent.push(e.sql));
+    try {
+      for (const run of runs) await expect(run()).rejects.toThrow(TypeError);
+    } finally {
+      stop();
+    }
+    // The USER_TAB_COLUMNS lookup that toArray() makes first is allowed; the CTE itself must never reach Oracle.
+    expect(sent.filter((s) => !/USER_TAB_COLUMNS/.test(s))).toEqual([]);
   });
 
   it("UNION / UNION ALL / INTERSECT / MINUS give set-correct results", async () => {
