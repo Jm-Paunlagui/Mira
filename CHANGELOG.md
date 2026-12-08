@@ -17,6 +17,10 @@ Theme: the typed API offers only what the runtime runs. Valid queries build the 
 - **A `$gtAny` … `$lteAll` operand that is not an object with a non-empty string `collection` and `field` now throws a `TypeError`** at build time. Before: `SELECT "undefined" …` (refused by Oracle) or, for `null`, an unrelated engine `TypeError`. See [MIGRATION-4.0](docs/MIGRATION-4.0.md#2-what-now-throws-at-runtime).
 - **`where` in a `$gtAny` … `$lteAll` operand now throws a `TypeError`.** It was ignored without an error, so the subquery read the whole column. `where: undefined` and other extra keys build the same SQL as before. See [MIGRATION-4.0](docs/MIGRATION-4.0.md#2-what-now-throws-at-runtime).
 
+### Security
+
+- **`buildAnyAllSubquery` now accepts only `ANY`, `ALL` or `SOME` (any letter case) as `comparison`, and throws a `TypeError` otherwise.** The argument was written into the SQL unchecked, so an application that passed user input there was open to SQL injection. All 3.x releases up to 3.2.0 have this behaviour; if you cannot upgrade, never pass a value you did not write yourself.
+
 ### Added
 
 - Exported types `MiraPerformance`, `ExplainPlanRow`, `MaterializedViewOptions` and `AnyAllSubquery`.

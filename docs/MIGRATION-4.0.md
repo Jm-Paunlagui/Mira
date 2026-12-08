@@ -41,6 +41,8 @@ Pick the aggregate from the operator: `$gtAll` → `$max`, `$ltAll` → `$min`, 
 
 On a typed table `$gt` is typed as the column's value, so write this filter on an `OracleCollection` (or the typed collection's `.untyped`).
 
+`buildAnyAllSubquery(spec, comparison)` also throws a `TypeError` unless `comparison` is `ANY`, `ALL` or `SOME` (any letter case). It was written into the SQL unchecked (SQL injection if it came from user input).
+
 ## 3. New types and accepted inputs
 
 - `MiraPerformance`: the return type of `createPerformance(db)`.
@@ -55,7 +57,7 @@ On a typed table `$gt` is typed as the column's value, so write this filter on a
 - `$group` `_id` object members that are not `"$COL"` strings are still not checked.
 - A scalar `$cond.if`, a scalar `$having` value, a `Date` operand in a simple condition and a single-key `{ $gt: 5 }` are still read as in 3.2.
 - A recursive CTE whose anchor is a projected query still fails at Oracle with `ORA-01789`.
-- `buildAnyAllSubquery` is unchanged: its argument is untyped and it has no guard.
+- `buildAnyAllSubquery`: `spec` is still untyped and its shape is not checked (only `comparison` is).
 - `schema.createView` does not accept a typed query, and the `db` parameter of `createPerformance` is typed as before.
 
 ## 5. Checklist

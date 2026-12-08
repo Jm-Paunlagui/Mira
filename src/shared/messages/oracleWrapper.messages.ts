@@ -174,6 +174,8 @@ const oracleMongoWrapperMessages = {
     `[filterParser] ${String(op).slice(0, 40)} takes { collection, field } (compare with every value of one column of another table), not ${got}. Before 4.0 this built SELECT "undefined" FROM "undefined", which Oracle refused. For a list of values use $in / $nin, or compare with the list's smallest or largest value.`,
   ANY_ALL_WHERE_UNSUPPORTED: (op: unknown) =>
     `[filterParser] ${String(op).slice(0, 40)}.where is not supported: it was ignored, so the subquery read the whole column. For a filtered subquery compare with an aggregate ($max or $min, to match the operator): { $gt: { $subquery: { collection, aggregate: "$max", field, where: { … } } } }.`,
+  ANY_ALL_COMPARISON_INVALID: (got: unknown) =>
+    `[subqueryBuilder] buildAnyAllSubquery: comparison must be "ANY", "ALL" or "SOME", not ${JSON.stringify(String(got).slice(0, 40))}. It is written into the SQL, so no other text is accepted.`,
   IN_SELECT_INVALID: (got: string) =>
     `[filterParser] $inSelect takes a query (collection.find(…).project(…)), a sql\`…\` statement or an array of values, not ${/^[aeiou]/.test(got) ? "an" : "a"} ${got}. A plain SQL string is no longer run: write it as sql\`SELECT … WHERE X = \${value}\`.`,
   UNTRUSTED_FILTER: (path: string, why: string) =>
