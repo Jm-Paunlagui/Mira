@@ -165,13 +165,13 @@ const oracleMongoWrapperMessages = {
   CTE_ANCHOR_INCLUDE: (t: unknown) =>
     `[withRecursiveCTE] The anchor query on ${String(t).slice(0, 40)} uses include(): its JSON column has no value on the recursive levels. Remove include() from the anchor and fetch the relation for the returned rows with a second query.`,
   CTE_ANCHOR_COMPUTED: (key: unknown) =>
-    `[withRecursiveCTE] anchor project().${String(key).slice(0, 40)}: a recursive CTE can only carry table columns (value 1); a computed column has no value on the recursive levels. Compute it with .aggregate() on the result.`,
+    `[withRecursiveCTE] anchor project().${JSON.stringify(String(key).slice(0, 40))}: a recursive CTE can only carry table columns (value 1); a computed column has no value on the recursive levels. Compute it with .aggregate() on the result.`,
   CTE_PROJECT_UNKNOWN_COLUMN: (col: unknown, t: unknown) =>
-    `[withRecursiveCTE] anchor project().${String(col).slice(0, 40)}: ${String(t).slice(0, 40)} has no such column (names are matched exactly as USER_TAB_COLUMNS stores them, usually upper case).`,
+    `[withRecursiveCTE] anchor project().${JSON.stringify(String(col).slice(0, 40))}: ${String(t).slice(0, 40)} has no such column (names are matched exactly as USER_TAB_COLUMNS stores them, usually upper case).`,
   CTE_JOIN_NOT_PROJECTED: (col: unknown, cols: string[]) =>
-    `[withRecursiveCTE] joinOn uses the parent's ${String(col).slice(0, 40)}, which is not among the anchor's projected columns (${cols.join(", ")}). Add it to project().`,
+    `[withRecursiveCTE] joinOn uses the parent's ${JSON.stringify(String(col).slice(0, 40))}, which is not among the anchor's projected columns (${cols.join(", ")}). Add it to project().`,
   CTE_SET_NOT_PROJECTED: (col: unknown) =>
-    `[withRecursiveCTE] set.${String(col).slice(0, 40)}: the anchor's project() leaves this column out. Add it to project().`,
+    `[withRecursiveCTE] set.${JSON.stringify(String(col).slice(0, 40))}: the anchor's project() leaves this column out. Add it to project().`,
   CTE_FREE_NEEDS_WHILE: "[withRecursiveCTE] an empty joinOn recurses on every row at each level: give a while condition so it stops.",
   SERIES_INVALID: (why: unknown) => `[series] ${String(why)}.`,
   PIPELINE_NESTED_WRITE: "[aggregatePipeline] $merge / $out cannot be used inside a $facet or $lookup pipeline.",
@@ -270,8 +270,8 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] A condition ($cond.if, a $switch case, a $matchRecognize define, a recursive while) is { COL: { $op: value } }, { COL: value }, { $op: ["$COL", value] }, $and / $or / $not of those, or true for "always"; got ${describeBindValue(got)}. Before, this was read as 1=1 (always true) or failed with an engine error.`,
   PIPELINE_COND_NO_COLUMN: (op: unknown) =>
     `[aggregatePipeline] The condition { ${String(op).slice(0, 40)}: … } names no column (it was read as a column named "${String(op).slice(1, 40)}"). Write { COL: { ${String(op).slice(0, 40)}: value } } or { ${String(op).slice(0, 40)}: ["$COL", value] }; $and / $or take a non-empty list of conditions.`,
-  PIPELINE_HAVING_VALUE_INVALID: (where: unknown, got: unknown) =>
-    `[aggregatePipeline] ${String(where).slice(0, 48)} takes an object of operators ($gt, $gte, $lt, $lte, $eq or $ne), e.g. { $having: { TOTAL: { $gte: 10 } } }; got ${describeBindValue(got)}. Before, it was ignored and every group was returned.`,
+  PIPELINE_HAVING_VALUE_INVALID: (where: unknown, got: unknown, col?: unknown) =>
+    `[aggregatePipeline] ${String(where).slice(0, 48)}${col === undefined ? "" : `.${JSON.stringify(String(col).slice(0, 40))}`} takes an object of operators ($gt, $gte, $lt, $lte, $eq or $ne), e.g. { $having: { TOTAL: { $gte: 10 } } }; got ${describeBindValue(got)}. Before, it was ignored and every group was returned.`,
   PIPELINE_UNWIND_UNSUPPORTED:
     "[aggregatePipeline] $unwind is not supported: Oracle rows hold no arrays to unwind, and it used to pass the rows through unchanged. For one row per element of a JSON array column use { $jsonTable: { column, path, columns } }.",
   PIPELINE_REPLACE_ROOT_INVALID: (newRoot: unknown) =>

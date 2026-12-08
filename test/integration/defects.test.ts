@@ -4,7 +4,7 @@
  * asserts the CORRECT behaviour; each one failed before its fix.
  */
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { OracleCollection, Transaction, createPerformance, withCTE } from "../../src";
+import { OracleCollection, Transaction, createPerformance, withCTE, onQuery } from "../../src";
 import { db, schema, coll, createUsers, createOrders, createEmployees, dropIfExists, rawExec, USERS } from "../helpers/db";
 
 const U = "MIRA_SD_USERS";
@@ -266,7 +266,7 @@ describe("integration: defects that failed loudly", () => {
   // M-07: { COL: { $subquery } } with no comparison operator used to put the subquery itself
   // in WHERE. 19c: ORA-00936 (SELECT * shape: ORA-00913). 23ai read a scalar one as a BOOLEAN
   // and returned rows without comparing the column. Mira now refuses it before any SQL runs.
-  it("M-07: a bare field-level $subquery condition is refused with a TypeError, not sent to Oracle", async () => {
+  it("M-07: a bare field-level $subquery condition is refused before any SQL is sent to Oracle", async () => {
     const emp = coll(E);
     const shapes: Record<string, unknown>[] = [
       { SALARY: { $subquery: { collection: E } } },
@@ -274,10 +274,17 @@ describe("integration: defects that failed loudly", () => {
       { SALARY: { $not: { $subquery: { collection: E, aggregate: "$max", field: "SALARY" } } } },
       { SALARY: { $subquery: { collection: E, aggregate: "$max", field: "SALARY", where: { DEPT: "$outer.DEPT" } } } },
     ];
-    for (const filter of shapes) {
-      await expect(Promise.resolve().then(() => emp.countDocuments(filter))).rejects.toThrow(TypeError);
-      await expect(Promise.resolve().then(() => emp.countDocuments(filter))).rejects.toThrow(/"SALARY": a \$subquery is a value, not a condition/);
+    let sent = 0;
+    const stop = onQuery(() => { sent++; });
+    try {
+      for (const filter of shapes) {
+        // countDocuments builds the filter inside its connection, so the TypeError arrives wrapped ("DB op failed").
+        await expect(Promise.resolve().then(() => emp.countDocuments(filter))).rejects.toThrow(/"SALARY": a \$subquery is a value, not a condition/);
+      }
+    } finally {
+      stop();
     }
+    expect(sent).toBe(0);
   });
 });
 

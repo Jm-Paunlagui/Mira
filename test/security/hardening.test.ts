@@ -273,6 +273,27 @@ describe("security: connect-string validation is linear (no ReDoS)", () => {
   });
 });
 
+describe("security: caller keys echoed in messages are JSON-quoted (CWE-117)", () => {
+  it("CTE and $having messages quote the key: no raw newline, quote escaped", async () => {
+    const { oracleMongoWrapperMessages: MSG } = await import("../../src/shared/messages");
+    const key = 'K\nFAKE LOG LINE "x"';
+    const quoted = JSON.stringify(key);
+    const msgs = [MSG.CTE_ANCHOR_COMPUTED(key), MSG.CTE_PROJECT_UNKNOWN_COLUMN(key, "T_U"), MSG.CTE_JOIN_NOT_PROJECTED(key, ["ID"]), MSG.CTE_SET_NOT_PROJECTED(key)];
+    let having = "";
+    try {
+      buildAggregateSQL("T", [{ $group: { _id: "$R", t: { $sum: "$A" } } }, { $having: { [key]: 5 } }] as never, {});
+    } catch (e) {
+      having = (e as Error).message;
+    }
+    msgs.push(having);
+    for (const m of msgs) {
+      expect([m, m.includes("\n")]).toEqual([m, false]);
+      expect([m, m.includes(quoted)]).toEqual([m, true]);
+    }
+    expect(having).toContain(`$having.${quoted}`);
+  });
+});
+
 describe("security: the bind rewriters are linear (no ReDoS)", () => {
   it("unterminated q-quotes, strings and comments repeated 50,000 times are rewritten quickly", async () => {
     const { inlineBinds, renameBinds } = await import("../../src/shared/utils");

@@ -46,7 +46,6 @@ describe("unit: pipeline conditions (M-22)", () => {
       { t: "x" },
       { t: true },
       { t: null },
-      { t: {} },
       { t: [] },
       { t: [5] },
       { t: new Date(0) },

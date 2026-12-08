@@ -328,6 +328,11 @@ describe("unit: parseFilter", () => {
     expect(parseFilter({ A: { $not: { $regex: "x", $options: V } } }).whereClause).toBe('WHERE NOT (REGEXP_LIKE("A", :where_A_0, :where_A_opts_1))');
   });
 
+  it("$options present but undefined is no flags: builds exactly the SQL it built before (behaviour lock)", () => {
+    expect(parseFilter({ A: { $gt: 5, $options: undefined } })).toEqual(parseFilter({ A: { $gt: 5 } }));
+    expect(parseFilter({ A: { $gt: 5, $options: undefined } }).whereClause).toBe('WHERE "A" > :where_A_0');
+  });
+
   it("$now: true, empty, minus/plus with every unit (database wall-clock time, no session time zone)", () => {
     expect(parseFilter({ T: { $lt: { $now: true } } }).whereClause).toBe('WHERE "T" < CAST(SYSTIMESTAMP AS TIMESTAMP)');
     expect(parseFilter({ T: { $lt: { $now: {} } } }).whereClause).toBe('WHERE "T" < CAST(SYSTIMESTAMP AS TIMESTAMP)');
@@ -587,6 +592,22 @@ describe("unit: aggregate pipeline", () => {
     expect(() => agg([{ $group: { _id: "$R" } }, { $having: { X: 1 } }])).toThrow(/takes an object of operators/);
     // $having not after a $group cannot be attached → refused
     expect(() => agg([{ $having: { X: { $gt: 1 } } }])).toThrow(/\$having must directly follow a \$group/);
+  });
+
+  it("SECURITY (CWE-1321): a $having key that names an inherited Object property is a plain column, not JS text", () => {
+    const group = { $group: { _id: "$R", total: { $sum: "$A" } } };
+    const r = agg([group, { $having: { constructor: { $gt: 1 } } }]);
+    expect(r.sql).toBe(`${agg([group]).sql} HAVING "CONSTRUCTOR" > :having_0`);
+    expect(r.sql).not.toContain("native code");
+    const p = agg([group, JSON.parse('{ "$having": { "__proto__": { "$gt": 1 } } }')]);
+    expect(p.sql).not.toContain("[object Object]");
+    expect(p.sql).toBe(`${agg([group]).sql} HAVING "__PROTO__" > :having_0`);
+  });
+
+  it("$having with an empty operator object on an alias builds exactly the SQL of the bare $group (behaviour lock)", () => {
+    const group = { $group: { _id: "$R", T: { $sum: "$A" } } };
+    expect(agg([group, { $having: { T: {} } }])).toEqual(agg([group]));
+    expect(agg([group, { $having: { T: {} } }]).sql).not.toContain("HAVING");
   });
 
   it("M-13: $having with an unknown operator throws TypeError", () => {
@@ -1267,15 +1288,15 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     const build = (project: Record<string, unknown>, joinOn: Record<string, string> = { MGR: "$org.ID" }, set?: Record<string, unknown>) => () =>
       withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(project as never), recursive: { collection: "T_U", joinOn, ...(set ? { set } : {}) } })._buildSQL(["ID", "MGR"]);
     expect(build({ ID: 1, K: { $subquery: { collection: "T_U" } } })).toThrow(TypeError);
-    expect(build({ ID: 1, K: { $subquery: { collection: "T_U" } } })).toThrow(/anchor project\(\)\.K/);
+    expect(build({ ID: 1, K: { $subquery: { collection: "T_U" } } })).toThrow(/anchor project\(\)\."K"/);
     expect(build({ ID: 1, K: null })).toThrow(TypeError);
-    expect(build({ ID: 1, K: null })).toThrow(/anchor project\(\)\.K/);
+    expect(build({ ID: 1, K: null })).toThrow(/anchor project\(\)\."K"/);
     expect(build({ id: 1 })).toThrow(TypeError);
-    expect(build({ id: 1 })).toThrow(/project\(\)\.id: T_U has no such column/);
+    expect(build({ id: 1 })).toThrow(/project\(\)\."id": T_U has no such column/);
     expect(build({ ID: 1 }, { MGR: "$org.MGR" })).toThrow(TypeError);
-    expect(build({ ID: 1 }, { MGR: "$org.MGR" })).toThrow(/joinOn uses the parent's MGR/);
+    expect(build({ ID: 1 }, { MGR: "$org.MGR" })).toThrow(/joinOn uses the parent's "MGR"/);
     expect(build({ ID: 1 }, { MGR: "$org.ID" }, { MGR: "$prior.MGR" })).toThrow(TypeError);
-    expect(build({ ID: 1 }, { MGR: "$org.ID" }, { MGR: "$prior.MGR" })).toThrow(/set\.MGR: the anchor's project\(\) leaves/);
+    expect(build({ ID: 1 }, { MGR: "$org.ID" }, { MGR: "$prior.MGR" })).toThrow(/set\."MGR": the anchor's project\(\) leaves/);
     const withInclude = { tableName: "T_U", _projection: null, _includes: [{ name: "x" }], _buildSQL: () => ({ sql: "SELECT t0.* FROM X t0", binds: {} }) };
     const inc = () => withRecursiveCTE(db, "org", { anchor: withInclude as never, recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(["ID", "MGR"]);
     expect(inc).toThrow(TypeError);

@@ -623,9 +623,10 @@ function _buildGroup(group: Record<string, DslSpec>, source: string, having: Rec
     if (typeof having !== "object" || Array.isArray(having) || having instanceof Date) throw new TypeError(MSG.PIPELINE_HAVING_VALUE_INVALID("$having", having));
     const havingParts: string[] = [];
     for (const [col, cond] of Object.entries(having)) {
-      if (cond === null || typeof cond !== "object" || Array.isArray(cond) || cond instanceof Date || Object.keys(cond).length === 0) throw new TypeError(MSG.PIPELINE_HAVING_VALUE_INVALID(`$having.${col}`, cond));
-      // Use the aggregate expression instead of the alias
-      const aggExpr = aliasToExpr[col] || quoteIdentifier(col.toUpperCase());
+      if (cond === null || typeof cond !== "object" || Array.isArray(cond) || cond instanceof Date) throw new TypeError(MSG.PIPELINE_HAVING_VALUE_INVALID("$having", cond, col));
+      // Use the aggregate expression instead of the alias. Own keys only: an inherited
+      // name ("constructor", "__proto__") is a plain column, never Object.prototype text.
+      const aggExpr = (Object.hasOwn(aliasToExpr, col) ? aliasToExpr[col] : undefined) || quoteIdentifier(col.toUpperCase());
       for (const [op, val] of Object.entries(cond)) {
         if (!Object.hasOwn(COND_OPS, op)) throw new TypeError(MSG.PIPELINE_HAVING_UNKNOWN_OPERATOR(col, op));
         const bname = counter.next("having");

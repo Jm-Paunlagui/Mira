@@ -285,7 +285,7 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
   // $options only qualifies a sibling $regex. Alone it used to vanish: an empty
   // WHERE, a dangling OR, or flags silently dropped beside $like / $gt / $not.
   // The flags value is never echoed.
-  if (Object.hasOwn(expr, "$options") && !Object.hasOwn(expr, "$regex")) {
+  if (Object.hasOwn(expr, "$options") && expr.$options !== undefined && !Object.hasOwn(expr, "$regex")) {
     throw new TypeError(MSG.OPTIONS_WITHOUT_REGEX(field));
   }
 
