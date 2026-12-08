@@ -56,7 +56,7 @@ On a typed table `$gt` is typed as the column's value, so write this filter on a
 - A bare filter `$subquery` (`{ SAL: { $subquery: { … } } }`) still builds `WHERE (SELECT * FROM …)`.
 - `$group` `_id` object members that are not `"$COL"` strings are still not checked.
 - A scalar `$cond.if`, a scalar `$having` value, a `Date` operand in a simple condition and a single-key `{ $gt: 5 }` are still read as in 3.2.
-- A recursive CTE whose anchor is a projected query still fails at Oracle with `ORA-01789`.
+- A recursive CTE whose anchor is a projected query still fails at Oracle with `ORA-01789`. Fixed after 4.0.0; see CHANGELOG.md [Unreleased].
 - `buildAnyAllSubquery`: `spec` is still untyped and its shape is not checked (only `comparison` is).
 - `schema.createView` does not accept a typed query, and the `db` parameter of `createPerformance` is typed as before.
 

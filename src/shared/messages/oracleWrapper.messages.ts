@@ -162,6 +162,16 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] Unsupported stage: ${String(stage)}.`,
   CTE_SET_UNKNOWN_COLUMN: (col: unknown, table: unknown) =>
     `[withRecursiveCTE] set.${String(col)}: ${String(table)} has no such column (set can only compute the anchor table's columns).`,
+  CTE_ANCHOR_INCLUDE: (t: unknown) =>
+    `[withRecursiveCTE] The anchor query on ${String(t).slice(0, 40)} uses include(): its JSON column has no value on the recursive levels. Remove include() from the anchor and fetch the relation for the returned rows with a second query.`,
+  CTE_ANCHOR_COMPUTED: (key: unknown) =>
+    `[withRecursiveCTE] anchor project().${String(key).slice(0, 40)}: a recursive CTE can only carry table columns (value 1); a computed column has no value on the recursive levels. Compute it with .aggregate() on the result.`,
+  CTE_PROJECT_UNKNOWN_COLUMN: (col: unknown, t: unknown) =>
+    `[withRecursiveCTE] anchor project().${String(col).slice(0, 40)}: ${String(t).slice(0, 40)} has no such column (names are matched exactly as USER_TAB_COLUMNS stores them, usually upper case).`,
+  CTE_JOIN_NOT_PROJECTED: (col: unknown, cols: string[]) =>
+    `[withRecursiveCTE] joinOn uses the parent's ${String(col).slice(0, 40)}, which is not among the anchor's projected columns (${cols.join(", ")}). Add it to project().`,
+  CTE_SET_NOT_PROJECTED: (col: unknown) =>
+    `[withRecursiveCTE] set.${String(col).slice(0, 40)}: the anchor's project() leaves this column out. Add it to project().`,
   CTE_FREE_NEEDS_WHILE: "[withRecursiveCTE] an empty joinOn recurses on every row at each level: give a while condition so it stops.",
   SERIES_INVALID: (why: unknown) => `[series] ${String(why)}.`,
   PIPELINE_NESTED_WRITE: "[aggregatePipeline] $merge / $out cannot be used inside a $facet or $lookup pipeline.",
