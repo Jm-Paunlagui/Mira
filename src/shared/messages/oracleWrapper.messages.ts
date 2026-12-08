@@ -119,7 +119,7 @@ const oracleMongoWrapperMessages = {
   MERGE_BINDS_KEY_COLLISION: (key: unknown) =>
     `Bind key collision: "${key}" exists in both bind objects.`,
   FILTER_UNSUPPORTED_OPERATOR: (op: unknown) =>
-    `[filterParser] Unsupported operator: ${op}`,
+    `[filterParser] Unsupported operator: ${JSON.stringify(String(op).slice(0, 64))}`,
   UPDATE_EMPTY: "[updateParser] Update object must not be empty.",
   UPDATE_RENAME_NOT_SUPPORTED:
     "[updateParser] $rename is not supported. Use ALTER TABLE to rename columns.",
@@ -180,6 +180,10 @@ const oracleMongoWrapperMessages = {
     `[filterParser] $inSelect takes a query (collection.find(…).project(…)), a sql\`…\` statement or an array of values, not ${/^[aeiou]/.test(got) ? "an" : "a"} ${got}. A plain SQL string is no longer run: write it as sql\`SELECT … WHERE X = \${value}\`.`,
   FIELD_NOT_OPERAND_INVALID: (field: unknown, got: string) =>
     `[filterParser] $not on ${JSON.stringify(String(field).slice(0, 128))} takes an object of operators ({ $gt: 1 }, { $in: [...] }, { $regex: "..." }), not ${got}. For "not equal to a value" use $ne. A row whose column is NULL never matches $not (SQL NOT): add { COL: null } in an $or to include it.`,
+  SUBQUERY_BARE_CONDITION: (field: unknown) =>
+    `[filterParser] ${JSON.stringify(String(field).slice(0, 128))}: a $subquery is a value, not a condition: compare it, e.g. { A: { $gt: { $subquery: … } } }`,
+  OPTIONS_WITHOUT_REGEX: (field: unknown) =>
+    `[filterParser] ${JSON.stringify(String(field).slice(0, 128))}: $options sets the flags of a sibling $regex and was given without one. Write { A: { $regex: "…", $options: "i" } }.`,
   FIELD_NOT_IN_NOT_LIST: (field: unknown, op: string, got: string) =>
     `[filterParser] $not on ${JSON.stringify(String(field).slice(0, 128))}: ${op} takes a list of values, not ${got}. Under $not a non-list would match every row, so it is refused.`,
   UNTRUSTED_FILTER: (path: string, why: string) =>

@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { OracleCollection, Transaction, createPerformance, withCTE } from "../../src";
-import { db, schema, coll, createUsers, createOrders, createEmployees, dropIfExists, rawExec, recordMetric, USERS } from "../helpers/db";
+import { db, schema, coll, createUsers, createOrders, createEmployees, dropIfExists, rawExec, USERS } from "../helpers/db";
 
 const U = "MIRA_SD_USERS";
 const O = "MIRA_SD_ORDERS";
@@ -263,35 +263,21 @@ describe("integration: defects that failed loudly", () => {
     expect(rows.map((r) => r.CITY).sort()).toEqual([...totals].filter(([, t]) => t > 150).map(([c]) => c).sort());
   });
 
-  // M-07: { COL: { $subquery } } with no comparison operator puts the subquery itself in
-  // WHERE. 19c: ORA-00936. 23ai has a BOOLEAN type, so this records what it does with a
-  // multi-column, a scalar NUMBER and a negated subquery condition. Intended behaviour:
-  // Mira refuses the filter with a TypeError before any SQL reaches the database.
-  it("DEFECT: M-07 a bare field-level $subquery condition is refused with a TypeError, not sent to Oracle", async () => {
+  // M-07: { COL: { $subquery } } with no comparison operator used to put the subquery itself
+  // in WHERE. 19c: ORA-00936 (SELECT * shape: ORA-00913). 23ai read a scalar one as a BOOLEAN
+  // and returned rows without comparing the column. Mira now refuses it before any SQL runs.
+  it("M-07: a bare field-level $subquery condition is refused with a TypeError, not sent to Oracle", async () => {
     const emp = coll(E);
-    const shapes: Array<[string, Record<string, unknown>]> = [
-      ["bare SELECT *", { SALARY: { $subquery: { collection: E } } }],
-      ["bare scalar MAX", { SALARY: { $subquery: { collection: E, aggregate: "$max", field: "SALARY" } } }],
-      ["$not scalar MAX", { SALARY: { $not: { $subquery: { collection: E, aggregate: "$max", field: "SALARY" } } } }],
-      ["correlated bare", { SALARY: { $subquery: { collection: E, aggregate: "$max", field: "SALARY", where: { DEPT: "$outer.DEPT" } } } }],
+    const shapes: Record<string, unknown>[] = [
+      { SALARY: { $subquery: { collection: E } } },
+      { SALARY: { $subquery: { collection: E, aggregate: "$max", field: "SALARY" } } },
+      { SALARY: { $not: { $subquery: { collection: E, aggregate: "$max", field: "SALARY" } } } },
+      { SALARY: { $subquery: { collection: E, aggregate: "$max", field: "SALARY", where: { DEPT: "$outer.DEPT" } } } },
     ];
-    const outcomes: Array<{ shape: string; outcome: string }> = [];
-    for (const [shape, filter] of shapes) {
-      let outcome: string;
-      try {
-        const n = await emp.countDocuments(filter);
-        outcome = `accepted: ${n} rows`;
-        recordMetric({ category: "integration", metric: `M-07 ${shape}: rows`, value: n, unit: "rows", note: "Oracle accepted a bare subquery condition" });
-      } catch (e) {
-        const msg = (e as Error).message;
-        const ora = /ORA-(\d{5})/.exec(msg);
-        outcome = e instanceof TypeError && msg.includes('"SALARY"') ? "TypeError" : `${(e as Error).constructor.name}${ora ? ` ORA-${ora[1]}` : ""}: ${msg.split("\n")[0].slice(0, 200)}`;
-        recordMetric({ category: "integration", metric: `M-07 ${shape}: ORA code`, value: ora ? Number(ora[1]) : 0, unit: "ora_code", note: msg.split("\n")[0].slice(0, 400) });
-      }
-      console.log(`[M-07] ${shape}: ${outcome}`);
-      outcomes.push({ shape, outcome });
+    for (const filter of shapes) {
+      await expect(Promise.resolve().then(() => emp.countDocuments(filter))).rejects.toThrow(TypeError);
+      await expect(Promise.resolve().then(() => emp.countDocuments(filter))).rejects.toThrow(/"SALARY": a \$subquery is a value, not a condition/);
     }
-    expect(outcomes).toEqual(shapes.map(([shape]) => ({ shape, outcome: "TypeError" })));
   });
 });
 

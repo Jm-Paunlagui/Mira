@@ -159,13 +159,16 @@ describe("unit: parseFilter", () => {
   });
 
   it("field-level $not refuses an operand that is not a non-empty object of operators", () => {
-    for (const v of [5, "x", true, null, undefined, [1], new Date(0), /x/, {}, new (class X {})(), { $options: "i" }, { $else: 1 }]) {
+    for (const v of [5, "x", true, null, undefined, [1], new Date(0), /x/, {}, new (class X {})(), { $else: 1 }]) {
       const build = () => parseFilter({ A: { $not: v } });
       expect(build).toThrow(TypeError);
       expect(build).toThrow(/\$not on "A" takes an object of operators/);
     }
-    expect(() => parseFilter({ A: { $not: { B: 1 } } })).toThrow(/Unsupported operator: B/);
-    expect(() => parseFilter({ A: { $not: { $bogus: 1 } } })).toThrow(/Unsupported operator: \$bogus/);
+    // $options alone is refused one level down, by the $options-without-$regex check
+    expect(() => parseFilter({ A: { $not: { $options: "i" } } })).toThrow(TypeError);
+    expect(() => parseFilter({ A: { $not: { $options: "i" } } })).toThrow(/"A": \$options sets the flags of a sibling \$regex/);
+    expect(() => parseFilter({ A: { $not: { B: 1 } } })).toThrow(/Unsupported operator: "B"/);
+    expect(() => parseFilter({ A: { $not: { $bogus: 1 } } })).toThrow(/Unsupported operator: "\$bogus"/);
   });
 
   it("SECURITY: an operator name inherited from Object.prototype is refused, never spliced (CWE-1321)", () => {
@@ -258,53 +261,58 @@ describe("unit: parseFilter", () => {
     expect(parseFilter({ UID: "$outer.ID" })).toEqual({ whereClause: 'WHERE "UID" = :where_UID_0', binds: { where_UID_0: "$outer.ID" } });
   });
 
-  it("correlated $subquery: as comparison operand and standalone, with $outer and literal binds", () => {
+  it("correlated $subquery: as comparison operand with $outer and literal binds; bare is refused", () => {
     const cmp = parseFilter({ SAL: { $gt: { $subquery: { collection: "E", aggregate: "$avg", field: "SAL", where: { DEPT: "$outer.DEPT", ACTIVE: 1 } } } } }, "t9");
     expect(cmp.whereClause).toBe('WHERE "SAL" > (SELECT AVG("SAL") FROM "E" WHERE "DEPT" = t9."DEPT" AND "ACTIVE" = :where_sub_ACTIVE_0)');
-    const bare = parseFilter({ SAL: { $subquery: { collection: "E" } } });
-    expect(bare.whereClause).toBe('WHERE (SELECT * FROM "E")');
-    expect(parseFilter({ SAL: { $subquery: { collection: "E", where: { D: "$outer.D" } } } }).whereClause).toContain('t0."D"');
+    expect(() => parseFilter({ SAL: { $subquery: { collection: "E" } } })).toThrow(/"SAL": a \$subquery is a value, not a condition/);
+    expect(parseFilter({ SAL: { $eq: { $subquery: { collection: "E", where: { D: "$outer.D" } } } } }).whereClause).toContain('t0."D"');
   });
 
-  // M-07: a field-level $subquery with no comparison operator emits the subquery
-  // ITSELF as a condition. Oracle 19c rejects that (ORA-00936 / ORA-00920); the
-  // live DEFECT test in test/integration/defects.test.ts records what 23ai does.
-  // This lock pins every shape that reaches it today so the phase-2 fix (refuse
-  // with a TypeError) has to change this test on purpose, not by accident.
-  it("M-07 behaviour lock: a bare field-level $subquery is emitted as a bare condition, in every wrapper", () => {
+  // M-07: a field-level $subquery with no comparison operator used to emit the
+  // subquery ITSELF as a condition. 19c: ORA-00936 (SELECT * shape: ORA-00913);
+  // 23ai accepted a scalar one as a BOOLEAN and returned rows without comparing
+  // the field. Every wrapper that reached it is now a TypeError naming the field.
+  it("M-07: a bare field-level $subquery is refused with a TypeError, in every wrapper", () => {
     const sq = { collection: "E" };
     const agg = { collection: "E", aggregate: "$max", field: "S" };
     const shapes: Array<[Record<string, unknown>, string]> = [
-      [{ A: { $subquery: sq } }, 'WHERE (SELECT * FROM "E")'],
-      [{ A: { $subquery: agg } }, 'WHERE (SELECT MAX("S") FROM "E")'],
-      [{ A: { $not: { $subquery: agg } } }, 'WHERE NOT ((SELECT MAX("S") FROM "E"))'],
-      [{ A: { $gt: 1, $subquery: sq } }, 'WHERE ("A" > :where_A_0 AND (SELECT * FROM "E"))'],
-      [{ $not: { A: { $subquery: sq } } }, 'WHERE NOT ((SELECT * FROM "E"))'],
-      [{ $and: [{ A: { $subquery: sq } }] }, 'WHERE ((SELECT * FROM "E"))'],
-      [{ $or: [{ A: { $subquery: sq } }, { B: 1 }] }, 'WHERE ((SELECT * FROM "E") OR "B" = :where_B_0)'],
-      [{ $nor: [{ A: { $subquery: sq } }] }, 'WHERE NOT ((SELECT * FROM "E"))'],
-      [{ A: { $case: [{ when: { B: { $subquery: sq } }, then: 1 }] } }, 'WHERE "A" = CASE WHEN (SELECT * FROM "E") THEN :where_A_then_0 END'],
+      [{ A: { $subquery: sq } }, "A"],
+      [{ A: { $subquery: agg } }, "A"],
+      [{ A: { $not: { $subquery: agg } } }, "A"],
+      [{ A: { $gt: 1, $subquery: sq } }, "A"],
+      [{ $not: { A: { $subquery: sq } } }, "A"],
+      [{ $and: [{ A: { $subquery: sq } }] }, "A"],
+      [{ $or: [{ A: { $subquery: sq } }, { B: 1 }] }, "A"],
+      [{ $nor: [{ A: { $subquery: sq } }] }, "A"],
+      [{ A: { $case: [{ when: { B: { $subquery: sq } }, then: 1 }] } }, "B"],
+      [{ A: { $subquery: { collection: "E", where: { D: "$outer.D", X: 1 } } } }, "A"],
+      [{ A: { $subquery: null } }, "A"], // used to reach the engine and fail there
+      [{ A: { $subquery: "E" } }, "A"],
+      [{ ["x".repeat(300)]: { $subquery: sq } }, "x".repeat(128)], // field name capped
     ];
-    for (const [f, sql] of shapes) expect([f, parseFilter(f).whereClause]).toEqual([f, sql]);
-    expect(parseFilter({ A: { $subquery: { collection: "E", where: { D: "$outer.D", X: 1 } } } })).toEqual({
-      whereClause: 'WHERE (SELECT * FROM "E" WHERE "D" = t0."D" AND "X" = :where_sub_X_0)',
-      binds: { where_sub_X_0: 1 },
-    });
-    // Not M-07: these never emit a bare subquery today.
-    expect(() => parseFilter({ $subquery: sq })).toThrow(/Unsupported operator: collection/); // top level: "$subquery" is read as a column name
+    for (const [f, field] of shapes) {
+      let err: unknown;
+      try { parseFilter(f); } catch (e) { err = e; }
+      expect(err).toBeInstanceOf(TypeError);
+      const msg = (err as Error).message;
+      expect(msg).toContain(`${JSON.stringify(field)}: a $subquery is a value, not a condition: compare it, e.g. { A: { $gt: { $subquery: … } } }`);
+      expect(msg).not.toContain("x".repeat(129));
+    }
+    // Not M-07: these never emitted a bare subquery.
+    expect(() => parseFilter({ $subquery: sq })).toThrow(/Unsupported operator: "collection"/); // top level: "$subquery" is read as a column name
     expect(() => parseFilter({ "DOC.a": { $subquery: sq } })).toThrow(/\$subquery is not supported on a JSON path/);
     expect(() => parseFilter({ DOC: { $elemMatch: { $subquery: sq } } })).toThrow(/\$subquery is not supported in \$elemMatch/);
     expect(parseFilter({ A: { $eq: { $subquery: sq } } }).whereClause).toBe('WHERE "A" = (SELECT * FROM "E")'); // the supported comparison form
   });
 
-  it("DEFECT: $options without a sibling $regex is refused (TypeError naming the field), never silently dropped", () => {
+  it("$options without a sibling $regex is refused (TypeError naming the field), never silently dropped", () => {
     const V = "imq"; // a recognisable flags value: the message must not echo it
     const cases: Record<string, unknown>[] = [
-      { A: { $options: V, $not: { $regex: "x" } } }, // today: NOT (REGEXP_LIKE("A", :b)) — case-SENSITIVE
-      { A: { $options: V } }, // today: "WHERE " — an empty WHERE clause
-      { $or: [{ A: { $options: V } }, { B: 1 }] }, // today: "WHERE ( OR "B" = :b)"
-      { A: { $options: V, $like: "x%" } }, // today: flags dropped
-      { A: { $options: V, $gt: 1 } }, // today: flags dropped
+      { A: { $options: V, $not: { $regex: "x" } } }, // was: NOT (REGEXP_LIKE("A", :b)) — case-SENSITIVE
+      { A: { $options: V } }, // was: "WHERE " — an empty WHERE clause
+      { $or: [{ A: { $options: V } }, { B: 1 }] }, // was: "WHERE ( OR "B" = :b)"
+      { A: { $options: V, $like: "x%" } }, // was: flags dropped
+      { A: { $options: V, $gt: 1 } }, // was: flags dropped
     ];
     const outcome = cases.map((f) => {
       try {
@@ -411,7 +419,7 @@ describe("unit: parseFilter", () => {
   });
 
   it("unknown operator throws; empty / null filter yields no WHERE", () => {
-    expect(() => parseFilter({ A: { $bogus: 1 } })).toThrow(/Unsupported operator: \$bogus/);
+    expect(() => parseFilter({ A: { $bogus: 1 } })).toThrow(/Unsupported operator: "\$bogus"/);
     expect(parseFilter({}).whereClause).toBe("");
     expect(parseFilter(null as never).whereClause).toBe("");
   });
