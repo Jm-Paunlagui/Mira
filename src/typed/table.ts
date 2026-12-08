@@ -83,6 +83,7 @@ export type FieldOperators<V, IsString extends boolean> = {
   $between?: readonly [Scalar<V>, Scalar<V>];
   $notBetween?: readonly [Scalar<V>, Scalar<V>];
   $exists?: boolean;
+  // NOT (…) of these operators. A row whose column is NULL does not match (SQL NOT), like $ne / $nin.
   $not?: FieldOperators<V, IsString>;
   // Compare with every value of one column of another table (README "ANY / ALL subqueries").
   $gtAny?: AnyAllSubquery; $gteAny?: AnyAllSubquery; $ltAny?: AnyAllSubquery; $lteAny?: AnyAllSubquery;

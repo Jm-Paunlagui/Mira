@@ -281,6 +281,16 @@ describe("integration: IN-list padding returns the same rows", () => {
 });
 
 describe("integration: fixed defects, proven live", () => {
+  it("field-level $not returns the complement of its condition; NULL rows match only when asked", async () => {
+    expect(await users.countDocuments({ AGE: { $not: { $gt: 30 } } })).toBe(USERS.filter((u) => !(u.AGE > 30)).length);
+    const notCebuManila = USERS.filter((u) => u.CITY !== null && !["Cebu", "Manila"].includes(u.CITY)).length;
+    expect(await users.countDocuments({ CITY: { $not: { $in: ["Cebu", "Manila"] } } })).toBe(notCebuManila); // Tess (CITY null) excluded
+    expect(await users.countDocuments({ $or: [{ CITY: null }, { CITY: { $not: { $in: ["Cebu", "Manila"] } } }] })).toBe(notCebuManila + 1);
+    expect(await users.countDocuments({ NAME: { $not: { $regex: "^j", $options: "i" } } })).toBe(USERS.filter((u) => !/^j/i.test(u.NAME)).length);
+    expect(await users.countDocuments({ AGE: { $gte: 18, $not: { $in: [25, 31] } } })).toBe(USERS.filter((u) => u.AGE >= 18 && ![25, 31].includes(u.AGE)).length);
+    expect(await users.countDocuments({ AGE: { $not: { $gt: 30 } } })).toBe(await users.countDocuments({ $not: { AGE: { $gt: 30 } } }));
+  });
+
   it("$in / $nin over 1,000 values use one collection bind — numbers, strings, dates", async () => {
     const ids = Array.from({ length: 3000 }, (_, i) => i + 1);
     expect(await users.countDocuments({ ID: { $in: ids } })).toBe(USERS.length);

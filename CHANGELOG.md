@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`createMira` with several pools and a `defaultPool` now type-checks.** Before: `createMira({ defaultPool: "appDb", pools: { appDb, reportDb } })` failed with `TS2353` ("'reportDb' does not exist"), although the README documents this shape. An `as const` config compiled but silently narrowed the pool names to the default one, so `mira.db("reportDb")` was rejected. Cause: `ResolvedMiraConfig.defaultPool` took part in inferring the pool names and won over the keys of `pools`. Pool names are now inferred from `pools` only; `defaultPool` is still checked against them. Types only; runtime unchanged.
+- **Field-level `$not` now works.** Before: `{ AGE: { $not: { $gt: 30 } } }` type-checked and threw `Unsupported operator: $not`. It now compiles to `NOT (<the field's conditions>)`, takes every field operator, and binds every value. Like `$ne`, `$nin` and top-level `$not`, it is plain SQL `NOT`: a row whose column is NULL does not match (add `{ AGE: null }` in an `$or` to include those rows). An operand that is not a non-empty object of operators (`$not: 5`, `$not: {}`, an array, a `RegExp`) throws a `TypeError`. `$not` on a JSON path is still refused.
+- **An operator or unit name inherited from `Object.prototype` is refused.** Before: a key like `constructor`, `toString` or `hasOwnProperty` in a filter (`{ A: { constructor: 1 } }`), a `$now` unit, a `$dateTrunc` unit or a `$matchRecognize` measure wrote JavaScript source text into the SQL and Oracle failed with a syntax error; a `$matchRecognize` pattern naming `toString` compiled with an undefined variable. Values were always bound, so this was never injectable. Now each gives the same error as any other unknown name (`Unsupported operator`, `unknown unit`, `variable … is not defined`).
+- **Field-level `$not` refuses a `$in` / `$nin` that is not a list.** `{ ID: { $not: { $in: "5" } } }` would have compiled to `NOT (1=0)` and matched every row. It now throws a `TypeError`. A bare `$in` / `$nin` with a non-list operand is unchanged (`1=0` / `1=1`).
 ## [4.0.0] — 2026-12-08
 
 Theme: the typed API offers only what the runtime runs. Valid queries build the same SQL as in 3.2.0. See [MIGRATION-4.0](docs/MIGRATION-4.0.md) for what to search for in your code.
