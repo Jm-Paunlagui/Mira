@@ -6,7 +6,7 @@
  * have; they fail today and are listed in the run report as open defects.
  */
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { schema, coll, createUsers, dropIfExists, rawExec } from "../helpers/db";
+import { schema, coll, createUsers, dropIfExists, rawExec, USERS } from "../helpers/db";
 
 const U = "MIRA_PC_USERS";
 const EV = "MIRA_PC_EVENTS";
@@ -64,6 +64,24 @@ describe("integration: pipeline conditions that returned every row (M-22)", () =
       { $sort: { ID: 1 } },
     ] as never);
     expect(rows.map((r) => Number((r as Record<string, unknown>).HIT))).toEqual([0, 1, 0]);
+  });
+
+  it("DEFECT: M-22e: $cond.if { CITY: { $eq: null } } counts the users with no city, { $ne: null } the rest (Oracle counted 0: = NULL is never true)", async () => {
+    const nullCity = USERS.filter((u) => u.CITY === null).length;
+    const withCity = USERS.length - nullCity;
+    expect(nullCity).toBeGreaterThan(0);
+    const rows = await coll(U).aggregate([
+      {
+        $group: {
+          _id: null,
+          NUL: { $sum: { $cond: { if: { CITY: { $eq: null } }, then: 1, else: 0 } } },
+          SET: { $sum: { $cond: { if: { CITY: { $ne: null } }, then: 1, else: 0 } } },
+        },
+      },
+    ] as never);
+    const r = rows[0] as Record<string, unknown>;
+    expect(Number(r.NUL)).toBe(nullCity);
+    expect(Number(r.SET)).toBe(withCity);
   });
 });
 
