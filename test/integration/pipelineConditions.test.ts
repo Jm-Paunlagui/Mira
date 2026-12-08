@@ -87,7 +87,7 @@ describe("integration: pipeline conditions that returned every row (M-22)", () =
 
 /** The refusal W8 asks for: names the operator (not a longer one) and the quoted column, and says null. */
 const nullOrder = (op: string, col: string) =>
-  new RegExp(`^(?=[\\s\\S]*${op.replace("$", "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+  new RegExp(`^(?=[\\s\\S]*${op.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z]))(?=[\\s\\S]*"${col}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
 
 describe("integration: ordering comparison with null (W8)", () => {
   it('W8a: $cond.if { CITY: { $gt: null } } is refused (Oracle counted 0 of 10: "CITY" > NULL is never true)', async () => {
