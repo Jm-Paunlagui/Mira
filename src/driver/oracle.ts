@@ -943,14 +943,16 @@ function _dropConnQuietly(name: string, conn: import("oracledb").Connection): vo
 // ── Pool counts that never wait on the driver ─────────────────────────────────
 // In Thick mode pool.connectionsInUse / connectionsOpen are OCI attribute reads, and OCI
 // takes the session pool's mutex for them. A native pool operation hung on a link that
-// stopped answering (dropping a session, opening one) holds that mutex, so the read blocks
-// the JS thread itself: no timer fires again and the whole process stops (found in the
-// chaos suite: the health monitor's busy check froze Bun for good). Thick pools are
-// therefore counted in JS: every getConnection and every connection close is tallied, and
-// the driver is asked only while none of them is in flight. Thin pools answer from JS anyway.
+// stopped answering holds that mutex, so the read blocks the JS thread itself: no timer
+// fires again and the whole process stops (found in the chaos suite: the health monitor's
+// busy check froze Bun for good). The holder need not be a call of Mira's: OCI's own
+// background threads drop idle sessions (poolTimeout age-out) and hold the mutex while the
+// logoff waits on the dead link, so no moment is known safe. Thick pools are therefore
+// counted in JS only (every getConnection and every connection close is tallied) and the
+// driver's counts are never read. Thin pools answer from JS anyway.
 
-/** A Thick pool's tally: native pool operations in flight, connections handed out, and the last counts read safely. */
-type PoolTally = { pending: number; inUse: number; open: number };
+/** A Thick pool's tally: connections handed out and not yet given back. */
+type PoolTally = { inUse: number };
 const _tallies = new WeakMap<object, PoolTally>();
 
 /** True in Thick mode (an Oracle Client is loaded). */
@@ -958,24 +960,8 @@ function _isThick(): boolean {
     return Boolean(oracledb.oracleClientVersion);
 }
 
-/** One pool operation more in flight, until `work` settles; `done` runs when it succeeds. */
-function _tracked<T>(tally: PoolTally, work: Promise<T>, done: (value: T) => void): Promise<T> {
-    tally.pending++;
-    return work.then(
-        (value) => {
-            tally.pending--;
-            done(value);
-            return value;
-        },
-        (err) => {
-            tally.pending--;
-            throw err;
-        },
-    );
-}
-
 /** Counts `conn` as handed out until a close of it succeeds (a failed close leaves it with the driver). */
-function _tallyConnection(tally: PoolTally, conn: import("oracledb").Connection): void {
+function _tallyConnection(tally: PoolTally, conn: import("oracledb").Connection): import("oracledb").Connection {
     tally.inUse++;
     const c = conn as unknown as { close: (...a: unknown[]) => Promise<void> };
     const close = c.close.bind(conn);
@@ -984,33 +970,26 @@ function _tallyConnection(tally: PoolTally, conn: import("oracledb").Connection)
         if (counted) tally.inUse--;
         counted = false;
     };
-    c.close = (...args: unknown[]) => _tracked(tally, close(...args), released);
+    c.close = (...args: unknown[]) => close(...args).then(released);
+    return conn;
 }
 
-/** Nothing to record when an operation that hands nothing out (reconfigure, close) settles. */
-function _noTally(): void {}
-
-/** Thick only: tallies `pool`'s getConnection, reconfigure and close calls, and its connections' closes. Returns the pool. */
+/** Thick only: tallies the connections `pool` hands out and their closes. Returns the pool. */
 function _instrumentPool<T extends import("oracledb").Pool>(pool: T): T {
     if (!_isThick()) return pool;
-    const tally: PoolTally = { pending: 0, inUse: 0, open: 0 };
+    const tally: PoolTally = { inUse: 0 };
     _tallies.set(pool, tally);
     const p = pool as unknown as { getConnection: (...a: unknown[]) => Promise<import("oracledb").Connection> };
     const getConnection = p.getConnection.bind(pool);
-    p.getConnection = (...args: unknown[]) => _tracked(tally, getConnection(...args), _tallyConnection.bind(null, tally));
-    const q = pool as unknown as Record<"reconfigure" | "close", (...a: unknown[]) => Promise<void>>;
-    for (const method of ["reconfigure", "close"] as const) {
-        const original = q[method]?.bind(pool);
-        if (original) q[method] = (...args: unknown[]) => _tracked(tally, original(...args), _noTally);
-    }
+    p.getConnection = (...args: unknown[]) => getConnection(...args).then(_tallyConnection.bind(null, tally));
     return pool;
 }
 
 /**
- * Open / in-use counts and limits of `pool` without risking a wait on a hung native call.
- * Thin (or an uninstrumented pool): the driver's own numbers. Thick: the JS tally, poolMin /
- * poolMax from the config, and connectionsOpen as last read while nothing was in flight
- * (`exact` false when it could not be read now).
+ * Open / in-use counts and limits of `pool` without risking a wait on the driver.
+ * Thin (or an uninstrumented pool): the driver's own numbers (`exact`). Thick: in-use from
+ * the JS tally, poolMin / poolMax from the config, and open estimated as
+ * max(in use, poolMin), since OCI keeps at least poolMin sessions (`exact` false).
  */
 function _poolCounts(name: string, pool: import("oracledb").Pool): { open: number; inUse: number; min: number; max: number; exact: boolean } {
     const tally = _tallies.get(pool);
@@ -1018,9 +997,7 @@ function _poolCounts(name: string, pool: import("oracledb").Pool): { open: numbe
     const cfg = _configOf(name);
     const min = Number(cfg.poolMin ?? POOL_DEFAULTS.poolMin);
     const max = Number(cfg.poolMax ?? POOL_DEFAULTS.poolMax);
-    const exact = tally.pending === 0;
-    if (exact) tally.open = pool.connectionsOpen;
-    return { open: Math.max(tally.open, tally.inUse), inUse: tally.inUse, min, max, exact };
+    return { open: Math.max(min, tally.inUse), inUse: tally.inUse, min, max, exact: false };
 }
 
 /** One bounded health probe: borrow a connection, ping it, give it back. Throws on any failure. */

@@ -41,7 +41,8 @@
     ".env.example",
     "docs/MIGRATION-3.0.md",
     "docs/MIGRATION-3.2.md",
-    "docs/MIGRATION-4.0.md"
+    "docs/MIGRATION-4.0.md",
+    ".claude/skills/mira"
   ],
   "scripts": {
     "typecheck": "tsc -p .",
