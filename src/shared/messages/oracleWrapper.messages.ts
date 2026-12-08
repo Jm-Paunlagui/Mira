@@ -266,6 +266,12 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] Unsupported condition operator "${String(op).slice(0, 40)}". Use $gt, $gte, $lt, $lte, $eq or $ne, as { COL: { $gt: value } } or { $gt: ["$COL", value] }, combined with $and / $or / $not.`,
   PIPELINE_COND_SEVERAL:
     "[aggregatePipeline] A condition written as { COL: { $op: value } } holds one column and one operator. Combine several with { $and: [ … ] }.",
+  PIPELINE_COND_INVALID: (got: unknown) =>
+    `[aggregatePipeline] A condition ($cond.if, a $switch case, a $matchRecognize define, a recursive while) is { COL: { $op: value } }, { COL: value }, { $op: ["$COL", value] }, $and / $or / $not of those, or true for "always"; got ${describeBindValue(got)}. Before, this was read as 1=1 (always true) or failed with an engine error.`,
+  PIPELINE_COND_NO_COLUMN: (op: unknown) =>
+    `[aggregatePipeline] The condition { ${String(op).slice(0, 40)}: … } names no column (it was read as a column named "${String(op).slice(1, 40)}"). Write { COL: { ${String(op).slice(0, 40)}: value } } or { ${String(op).slice(0, 40)}: ["$COL", value] }; $and / $or take a non-empty list of conditions.`,
+  PIPELINE_HAVING_VALUE_INVALID: (where: unknown, got: unknown) =>
+    `[aggregatePipeline] ${String(where).slice(0, 48)} takes an object of operators ($gt, $gte, $lt, $lte, $eq or $ne), e.g. { $having: { TOTAL: { $gte: 10 } } }; got ${describeBindValue(got)}. Before, it was ignored and every group was returned.`,
   PIPELINE_UNWIND_UNSUPPORTED:
     "[aggregatePipeline] $unwind is not supported: Oracle rows hold no arrays to unwind, and it used to pass the rows through unchanged. For one row per element of a JSON array column use { $jsonTable: { column, path, columns } }.",
   PIPELINE_REPLACE_ROOT_INVALID: (newRoot: unknown) =>

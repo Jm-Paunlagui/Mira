@@ -1028,7 +1028,7 @@ await sales.aggregate([
 ]);
 ```
 
-The operators are `$gt`, `$gte`, `$lt`, `$lte`, `$eq` and `$ne`; several on one alias are ANDed. Any other operator (`$gtee`, `$in`, …) throws a `TypeError`: before 3.2 it was silently read as `=`.
+The operators are `$gt`, `$gte`, `$lt`, `$lte`, `$eq` and `$ne`; several on one alias are ANDed. Any other operator (`$gtee`, `$in`, …) throws a `TypeError`: before 3.2 it was silently read as `=`. A value that is not an object of operators (`{ total: 5 }`, `true`, `{}`) also throws a `TypeError`: write `{ total: { $eq: 5 } }`.
 
 ### $project — Computed Fields
 
@@ -1886,7 +1886,7 @@ console.log(sql);
 
 **Nesting.** Any argument can itself be an expression, a column (`'$col'`) or a literal (always bound), and aggregates accept expressions: `{ $sum: { $mul: ['$qty', '$price'] } }`, `{ $round: [{ $divide: ['$a', '$b'] }, 2] }`.
 
-**Conditions** in `$cond` and `$switch` can compare two operands, either side a column, expression or literal: `{ $gt: ['$score', '$age'] }`, combined with `$and` / `$or` / `$not`. `{ $eq: ['$x', null] }` is `IS NULL`. The older filter form `{ score: { $gte: 90 } }` still works, with one column and one operator per condition (`$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`). An unknown operator, or a condition with several columns or operators, throws a `TypeError`: before 3.2 the extras were dropped and an unknown operator became `=`. Combine several with `{ $and: [ … ] }`.
+**Conditions** in `$cond` and `$switch` can compare two operands, either side a column, expression or literal: `{ $gt: ['$score', '$age'] }`, combined with `$and` / `$or` / `$not`. `{ $eq: ['$x', null] }` is `IS NULL`. The older filter form `{ score: { $gte: 90 } }` still works, with one column and one operator per condition (`$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`). An unknown operator, or a condition with several columns or operators, throws a `TypeError`: before 3.2 the extras were dropped and an unknown operator became `=`. Combine several with `{ $and: [ … ] }`. `true` means "always"; any other value that is not a condition (`"$flag"`, `false`, `{}`, a missing `if`), or an operator with no column (`{ $gt: 5 }`), throws a `TypeError`. `{ col: someDate }` compares the column with the date.
 
 **Subtotal flags.** `_id: { $rollup: [...], grouping: true }` (also `$cube` / `$groupingSets`) adds `GROUPING_<col>`, which is 1 on subtotal rows, so a subtotal can be told from a group whose key is NULL.
 

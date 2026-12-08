@@ -26,7 +26,7 @@ const rec = (w: unknown) =>
 const g = { $group: { _id: "$R", t: { $sum: "$A" } } };
 
 describe("unit: pipeline conditions (M-22)", () => {
-  it("DEFECT: M-22a: a $cond.if / $switch case / $matchRecognize define / recursive while that is not a condition throws TypeError (was 1=1)", () => {
+  it("M-22a: a $cond.if / $switch case / $matchRecognize define / recursive while that is not a condition throws TypeError (was 1=1)", () => {
     for (const x of ["abc", "$FLAG", {}, false, 0, [], new Date(0), undefined, null, { D: {} }, { D: null }]) {
       expect(() => agg(cond(x))).toThrow(TypeError);
       expect(() => agg(cond(x))).toThrow(/read as 1=1/);
@@ -40,7 +40,7 @@ describe("unit: pipeline conditions (M-22)", () => {
     expect(() => rec(false)).toThrow(/read as 1=1/);
   });
 
-  it("DEFECT: M-22b: a $having value that is not an object of operators throws TypeError (was ignored: every group returned)", () => {
+  it("M-22b: a $having value that is not an object of operators throws TypeError (was ignored: every group returned)", () => {
     for (const h of [
       { t: 5 },
       { t: "x" },
@@ -61,7 +61,7 @@ describe("unit: pipeline conditions (M-22)", () => {
     }
   });
 
-  it("DEFECT: M-22c: a Date operand in a simple condition is bound as a value, not read as 1=1", () => {
+  it("M-22c: a Date operand in a simple condition is bound as a value, not read as 1=1", () => {
     const d = new Date("2026-03-02T00:00:00Z");
     const r = agg(cond({ D: d }));
     expect(r.sql).toBe('SELECT CASE WHEN "D" = :cond_0 THEN :agg_1 ELSE :agg_2 END AS "X" FROM "T"');
@@ -74,7 +74,7 @@ describe("unit: pipeline conditions (M-22)", () => {
     expect(w.binds.rw_cond_0).toBeInstanceOf(Date);
   });
 
-  it('DEFECT: M-22d: an operator with no column ({ $gt: 5 }, { $and: [] }) throws TypeError (was a column named "gt" / 1=1)', () => {
+  it('M-22d: an operator with no column ({ $gt: 5 }, { $and: [] }) throws TypeError (was a column named "gt" / 1=1)', () => {
     for (const x of [{ $gt: 5 }, { $gte: 1 }, { $lt: 1 }, { $lte: new Date(0) }, { $eq: "x" }, { $ne: null }, { $and: [] }, { $or: "x" }, { $and: {} }]) {
       expect(() => agg(cond(x))).toThrow(TypeError);
       expect(() => agg(cond(x))).toThrow(/names no column/);
@@ -103,7 +103,7 @@ describe("unit: pipeline conditions (M-22)", () => {
 });
 
 describe("unit: $merge column names", () => {
-  it("DEFECT: $merge updates columns named like Object.prototype members (constructor, toString)", () => {
+  it("$merge updates columns named like Object.prototype members (constructor, toString)", () => {
     expect(agg([{ $merge: { into: "D", on: { ID: "ID" }, fields: ["ID", "constructor", "toString"] } }]).sql).toBe(
       'MERGE INTO "D" tgt USING (SELECT * FROM "T") src ON (tgt."ID" = src."ID") WHEN MATCHED THEN UPDATE SET tgt."constructor" = src."constructor", tgt."toString" = src."toString" WHEN NOT MATCHED THEN INSERT ("ID", "constructor", "toString") VALUES (src."ID", src."constructor", src."toString")',
     );
@@ -112,7 +112,7 @@ describe("unit: $merge column names", () => {
     );
   });
 
-  it('DEFECT: $merge refuses an on list (it built tgt."0" = src."ID")', () => {
+  it('$merge refuses an on list (it built tgt."0" = src."ID")', () => {
     expect(() => agg([{ $merge: { into: "D", on: ["ID"], fields: ["ID", "X"] } }])).toThrow(/on must map/);
   });
 });
