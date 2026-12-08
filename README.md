@@ -17,6 +17,8 @@ Oracle Database
 > **Upgrading from 2.x?** See [docs/MIGRATION-3.0.md](docs/MIGRATION-3.0.md).
 >
 > **Upgrading from 3.1?** See [docs/MIGRATION-3.2.md](docs/MIGRATION-3.2.md): queries that used to return wrong results without an error now throw a `TypeError`.
+>
+> **Upgrading from 3.x?** See [docs/MIGRATION-4.0.md](docs/MIGRATION-4.0.md): type breaks for typed tables (`$rename`, ANY / ALL operands), a named return type for `createPerformance`, and a `TypeError` for ANY / ALL operands that Mira cannot run.
 
 ---
 
@@ -1699,6 +1701,22 @@ await users
 
 The projection form takes `fn`: `"count"` (the default, any case), `"sum"`, `"avg"`, `"min"` or `"max"` (lower case; the last four need `field`), and `filter: { COL: "$OUTER_COL" }`. The filter form (`{ $gt: { $subquery: { collection, aggregate: "$avg", field, where: { COL: "$outer.OUTER_COL" } } } }`) uses `aggregate` and `where` instead. Another `fn`, or one form's keys in the other (`aggregate: "$avg"` or a non-empty `where` in a projection; `fn` without `aggregate`, or `filter`, in a filter), throws a `TypeError`: before 3.2 they were ignored and the projection became `COUNT(*)` over the whole table.
 
+#### ANY / ALL subqueries
+
+Compare a column with every value of one column of another table:
+
+```js
+await employees.find({ SALARY: { $gtAll: { collection: "BONUS", field: "AMT" } } }).toArray();
+// → WHERE "SALARY" > ALL (SELECT "AMT" FROM "BONUS")
+```
+
+The operators are `$gtAny`, `$gteAny`, `$ltAny`, `$lteAny`, `$gtAll`, `$gteAll`, `$ltAll` and `$lteAll`. The operand is `{ collection, field }` (type `AnyAllSubquery`).
+
+- The subquery has no `WHERE`: it reads the whole column. A `where` key throws a `TypeError`.
+- Any other shape (a list, a string, a missing or empty `collection` / `field`) throws a `TypeError`.
+- For a list of values, use `$in` / `$nin`, or compare with the list's smallest or largest value.
+- For a filtered subquery, compare with an aggregate: `{ $gt: { $subquery: { collection, aggregate: "$max", field, where: { COL: value } } } }`.
+
 ### Special Filter Operators
 
 ```js
@@ -1733,7 +1751,7 @@ const perf = createPerformance(db);
 
 // See how Oracle will execute a query (execution plan)
 const plan = await perf.explainPlan(users.find({ status: "active" }));
-console.log(plan);
+console.log(plan.map((r) => r.PLAN_TABLE_OUTPUT).join("\n"));
 
 // Gather fresh table statistics for the optimizer
 await perf.analyze("orders");
@@ -1751,6 +1769,8 @@ await perf.refreshMaterializedView("monthly_sales_mv", "complete");
 // Drop when no longer needed
 await perf.dropMaterializedView("monthly_sales_mv");
 ```
+
+`createPerformance(db)` returns `MiraPerformance`. `explainPlan` returns `ExplainPlanRow[]` (`{ PLAN_TABLE_OUTPUT: string | null }`, one row per line of the plan). `explainPlan` and `createMaterializedView` take SQL text, a query, or a typed-table query as it is.
 
 ### Debug: See the Generated SQL
 
@@ -1800,6 +1820,7 @@ console.log(sql);
 | `$or`         | `OR`               | `{ $or: [{...}, {...}] }`                    |
 | `$nor`        | `NOT (... OR ...)` | `{ $nor: [{...}, {...}] }`                   |
 | `$not`        | `NOT (...)`        | `{ $not: { status: 'inactive' } }`           |
+| `$gtAny` … `$lteAll` | `> ANY` / `ALL (SELECT …)` | `{ a: { $gtAll: { collection: 'B', field: 'AMT' } } }` |
 
 ### Update Operators
 
@@ -1812,6 +1833,8 @@ console.log(sql);
 | `$min`         | `SET col = LEAST(col, N)`    | `{ $min: { lowScore: 50 } }`            |
 | `$max`         | `SET col = GREATEST(col, N)` | `{ $max: { highScore: 99 } }`           |
 | `$currentDate` | `SET col = SYSDATE`          | `{ $currentDate: { updatedAt: true } }` |
+
+`$rename` is not supported: typed tables reject it at compile time and `parseUpdate` throws. Rename a column with `schema.alterTable(t, { renameColumn: { from, to } })`.
 
 ### Aggregate Expressions
 

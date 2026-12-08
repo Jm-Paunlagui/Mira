@@ -67,7 +67,8 @@ import { setLogger } from "./shared/log";
 import { quoteIdentifier, convertTypes, rowToDoc, mergeBinds, buildOrderBy, buildProjection } from "./shared/utils";
 
 export { OracleCollection, OracleSchema, OracleDCL, QueryBuilder, Transaction, parseFilter, sanitizeFilter, parseUpdate, buildAggregateSQL, buildWindowExpr, buildJoinSQL, SetResultBuilder, withCTE, withRecursiveCTE, series, buildScalarSubquery, buildExistsSubquery, buildNotExistsSubquery, buildCorrelatedSubquery, buildInSelectSubquery, buildAnyAllSubquery, buildConnectBy, buildPivot, buildUnpivot, createPerformance, quoteIdentifier, convertTypes, rowToDoc, mergeBinds, buildOrderBy, buildProjection, defineTable, TypedTable, t, generateTableTypes, createMigrator, relations, hasMany, hasOne, belongsTo, MiraValidationError, ModelCollection, MiraConcurrencyError, sql, SqlStatement, onQuery, createMira, defineConfig, fromEnv, MiraConfigError, buildSimpleConnectString, buildTNSConnectString, configureDriver, initDriver, setLogger, MiraDbError };
-export type { RowOf, InsertOf, Filter, Update, Sort, Projection, Projected, TypedCollection, TypedQuery, TableTarget, IncludeOptionsOf, TableOptions, TableHooks, SoftDeleteMethods, CollectionOf } from "./typed/table";
+export type { MiraPerformance, ExplainPlanRow, MaterializedViewOptions } from "./advanced/performanceUtils";
+export type { RowOf, InsertOf, AnyAllSubquery, Filter, Update, Sort, Projection, Projected, TypedCollection, TypedQuery, TableTarget, IncludeOptionsOf, TableOptions, TableHooks, SoftDeleteMethods, CollectionOf } from "./typed/table";
 export type { HookContext } from "./typed/model";
 export type { SqlTarget } from "./core/sql";
 export type { QueryEvent, QueryListener } from "./core/events";

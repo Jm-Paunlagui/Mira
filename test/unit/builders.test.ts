@@ -234,6 +234,39 @@ describe("unit: parseFilter", () => {
     expect(parseFilter({ A: { $ltAny: spec, $gtAll: spec, $gteAny: spec, $lteAll: spec } }).whereClause.match(/(ANY|ALL)/g)?.length).toBe(4);
   });
 
+  it("4.0: $gtAny..$lteAll refuse an operand that is not { collection, field }", () => {
+    const bad: Array<[string, unknown]> = [
+      ["$gtAny", [100, 200]],
+      ["$lteAll", [3]],
+      ["$ltAny", "BONUS"],
+      ["$gteAll", 5],
+      ["$gtAny", null],
+      ["$gtAny", {}],
+      ["$gtAll", { collection: "B" }],
+      ["$ltAll", { collection: "", field: "A" }],
+      ["$lteAny", { collection: "B", field: 1 }],
+      ["$gteAny", { field: "A" }],
+    ];
+    for (const [op, operand] of bad) {
+      const build = () => parseFilter({ A: { [op]: operand } });
+      expect(build).toThrow(TypeError);
+      expect(build).toThrow(/takes \{ collection, field \}/);
+    }
+  });
+
+  it("4.0: $gtAny..$lteAll refuse where; other keys and where: undefined build the same SQL", () => {
+    const spec = { collection: "O", field: "AMT" };
+    expect(parseFilter({ A: { $gtAll: { ...spec, extra: 1 } } }).whereClause).toBe('WHERE "A" > ALL (SELECT "AMT" FROM "O")');
+    expect(parseFilter({ A: { $gtAll: { ...spec, where: undefined } } }).whereClause).toBe('WHERE "A" > ALL (SELECT "AMT" FROM "O")');
+    for (const op of ["$gtAll", "$gtAny"]) {
+      for (const where of [{ D: 1 }, {}, null]) {
+        const build = () => parseFilter({ A: { [op]: { ...spec, where } } });
+        expect(build).toThrow(TypeError);
+        expect(build).toThrow(/\.where is not supported/);
+      }
+    }
+  });
+
   it("$exists / $notExists subqueries: correlated, literal, and without match", () => {
     expect(parseFilter({ $exists: { collection: "O", match: { UID: "$ID", ST: "x" } } }).whereClause).toBe(
       'WHERE EXISTS (SELECT 1 FROM "O" WHERE "UID" = t0."ID" AND "ST" = :where_exists_ST_0)',
@@ -894,6 +927,16 @@ describe("unit: subquery builders", () => {
     expect(buildInSelectSubquery(c.find({}).project({ ID: 1 }))).toBe('IN (SELECT "ID" FROM "T_U" t0)');
     expect(buildAnyAllSubquery({ collection: "O", field: "AMT" })).toBe('ANY (SELECT "AMT" FROM "O")');
     expect(buildAnyAllSubquery({ collection: "O", field: "AMT" }, "ALL")).toBe('ALL (SELECT "AMT" FROM "O")');
+  });
+
+  it("SECURITY: buildAnyAllSubquery accepts only ANY, ALL or SOME as the comparison", () => {
+    const spec = { collection: "O", field: "AMT" };
+    for (const bad of ["ANY) OR 1=1 --", "ALL (SELECT 1 FROM DUAL) --", "ANY;", "", "IN"]) {
+      expect(() => buildAnyAllSubquery(spec, bad)).toThrow(TypeError);
+    }
+    // Keywords Oracle takes keep their spelling.
+    expect(buildAnyAllSubquery(spec, "any")).toBe('any (SELECT "AMT" FROM "O")');
+    expect(buildAnyAllSubquery(spec, "SOME")).toBe('SOME (SELECT "AMT" FROM "O")');
   });
 
   it("SECURITY: correlated-subquery aggregate name is validated", () => {

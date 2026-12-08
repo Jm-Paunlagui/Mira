@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-08
+
+Theme: the typed API offers only what the runtime runs. Valid queries build the same SQL as in 3.2.0. See [MIGRATION-4.0](docs/MIGRATION-4.0.md) for what to search for in your code.
+
+### Breaking changes (types)
+
+- **`$rename` is no longer part of the typed `Update`.** Before: it compiled and always threw at runtime. After: a compile error. Rename a column with `schema.alterTable(t, { renameColumn: { from, to } })`. See [MIGRATION-4.0](docs/MIGRATION-4.0.md#1-what-no-longer-compiles).
+- **`$gtAny` … `$lteAll` are typed as `{ collection: string; field: string }`.** Before: a list of values, which built `SELECT "undefined" FROM "undefined"` and failed in Oracle (`ORA-00942`). After: a list, a `where` key or any other key is a compile error. For a list use `$in` / `$nin`, or compare with its smallest or largest value. See [MIGRATION-4.0](docs/MIGRATION-4.0.md#1-what-no-longer-compiles).
+- **`createPerformance` returns `MiraPerformance`** instead of `Record<string, unknown>`. Casts to a compatible shape still compile and can be removed. A cast to an incompatible shape is now an error (`TS2352`). See [MIGRATION-4.0](docs/MIGRATION-4.0.md#1-what-no-longer-compiles).
+
+### Behaviour changes
+
+- **A `$gtAny` … `$lteAll` operand that is not an object with a non-empty string `collection` and `field` now throws a `TypeError`** at build time. Before: `SELECT "undefined" …` (refused by Oracle) or, for `null`, an unrelated engine `TypeError`. See [MIGRATION-4.0](docs/MIGRATION-4.0.md#2-what-now-throws-at-runtime).
+- **`where` in a `$gtAny` … `$lteAll` operand now throws a `TypeError`.** It was ignored without an error, so the subquery read the whole column. `where: undefined` and other extra keys build the same SQL as before. See [MIGRATION-4.0](docs/MIGRATION-4.0.md#2-what-now-throws-at-runtime).
+
+### Security
+
+- **`buildAnyAllSubquery` now accepts only `ANY`, `ALL` or `SOME` (any letter case) as `comparison`, and throws a `TypeError` otherwise.** The argument was written into the SQL unchecked, so an application that passed user input there was open to SQL injection. Releases 3.0.0 to 3.2.0 have this behaviour; it is fixed for 3.x in 3.2.1.
+
+### Added
+
+- Exported types `MiraPerformance`, `ExplainPlanRow`, `MaterializedViewOptions` and `AnyAllSubquery`.
+- `explainPlan` and `createMaterializedView` accept a typed-table query (they already ran it; the type refused it).
+
+## [3.2.1] — 2026-12-08
+
+### Security
+
+- **`buildAnyAllSubquery` now accepts only `ANY`, `ALL` or `SOME` (any letter case) as `comparison`, and throws a `TypeError` otherwise.** The argument was written into the SQL unchecked, so an application that passed user input there was open to SQL injection. Affects 3.0.0 to 3.2.0. Calls that pass one of the three keywords build the same SQL as before.
+
 ## [3.2.0] — 2026-12-08
 
 Theme: a query that used to return wrong results without an error now throws a `TypeError` at build time, before any SQL is sent. A query that works and returns correct rows builds the same SQL as in 3.1.2. See [MIGRATION-3.2](docs/MIGRATION-3.2.md) for what to search for in your code.

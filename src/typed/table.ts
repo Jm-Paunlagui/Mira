@@ -67,6 +67,9 @@ type NumericKeys<W> = { [K in keyof W]: Scalar<W[K]> extends number ? K : number
 type DateKeys<R> = { [K in keyof R]: Scalar<R[K]> extends Date ? K : never }[keyof R];
 type StringKeys<R> = { [K in keyof R]: Scalar<R[K]> extends string ? K : never }[keyof R];
 
+/** Operand of $gtAny … $lteAll: `"COL" > ANY (SELECT "field" FROM "collection")`. The subquery has no WHERE: it reads the whole column. */
+export type AnyAllSubquery = { collection: string; field: string };
+
 /** Operators on one column. Values are the column's write type (money takes string or number). */
 export type FieldOperators<V, IsString extends boolean> = {
   $eq?: V | null;
@@ -81,9 +84,9 @@ export type FieldOperators<V, IsString extends boolean> = {
   $notBetween?: readonly [Scalar<V>, Scalar<V>];
   $exists?: boolean;
   $not?: FieldOperators<V, IsString>;
-  // Comparisons with a subquery list (see the README): the list's values are checked.
-  $gtAny?: ReadonlyArray<Scalar<V>>; $gteAny?: ReadonlyArray<Scalar<V>>; $ltAny?: ReadonlyArray<Scalar<V>>; $lteAny?: ReadonlyArray<Scalar<V>>;
-  $gtAll?: ReadonlyArray<Scalar<V>>; $gteAll?: ReadonlyArray<Scalar<V>>; $ltAll?: ReadonlyArray<Scalar<V>>; $lteAll?: ReadonlyArray<Scalar<V>>;
+  // Compare with every value of one column of another table (README "ANY / ALL subqueries").
+  $gtAny?: AnyAllSubquery; $gteAny?: AnyAllSubquery; $ltAny?: AnyAllSubquery; $lteAny?: AnyAllSubquery;
+  $gtAll?: AnyAllSubquery; $gteAll?: AnyAllSubquery; $ltAll?: AnyAllSubquery; $lteAll?: AnyAllSubquery;
   // Subquery forms build their own SQL; their arguments are not typed here.
   $inSelect?: unknown;
   $subquery?: unknown;
@@ -110,7 +113,10 @@ export type Filter<W> = {
   [P in JsonPath<W>]?: unknown;
 };
 
-/** Update operators on a typed table. */
+/**
+ * Update operators on a typed table. `$rename` is not offered: Oracle renames columns with DDL
+ * (`schema.alterTable(t, { renameColumn: { from, to } })`); `parseUpdate` throws on it.
+ */
 export type Update<W, R> = {
   $set?: Partial<W> & { [P in JsonPath<W>]?: unknown };
   $unset?: { [K in keyof W]?: 1 | true | "" } & { [P in JsonPath<W>]?: 1 | true | "" };
@@ -119,7 +125,6 @@ export type Update<W, R> = {
   $min?: Partial<W>;
   $max?: Partial<W>;
   $currentDate?: { [K in DateKeys<R>]?: true | { $type: "date" | "timestamp" } };
-  $rename?: { [K in keyof W]?: string };
   /** Append to an array in a JSON column: a value, or { $each: [...] }. */
   $push?: { [P in JsonPath<W>]?: unknown };
   /** Remove values from an array in a JSON column: a value, or { $in: [...] }. */
