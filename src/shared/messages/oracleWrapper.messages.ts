@@ -170,6 +170,8 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] $matchRecognize: ${String(why)}.`,
   PIPELINE_EXPRESSION_ARGS: (op: unknown, expected: unknown) =>
     `[aggregatePipeline] ${String(op)} expects ${String(expected)}.`,
+  ANY_ALL_COMPARISON_INVALID: (got: unknown) =>
+    `[subqueryBuilder] buildAnyAllSubquery: comparison must be "ANY", "ALL" or "SOME", not ${JSON.stringify(String(got).slice(0, 40))}. It is written into the SQL, so no other text is accepted.`,
   IN_SELECT_INVALID: (got: string) =>
     `[filterParser] $inSelect takes a query (collection.find(…).project(…)), a sql\`…\` statement or an array of values, not ${/^[aeiou]/.test(got) ? "an" : "a"} ${got}. A plain SQL string is no longer run: write it as sql\`SELECT … WHERE X = \${value}\`.`,
   UNTRUSTED_FILTER: (path: string, why: string) =>

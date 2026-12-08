@@ -184,10 +184,15 @@ function buildInSelectSubquery(queryBuilder: QueryBuilder): string {
  * Used for comparisons like: salary > ANY (SELECT salary FROM ...)
  *
  * @param {Object} spec - { collection, field }
- * @param {string} [comparison='ANY'] - 'ANY' or 'ALL'
+ * @param {string} [comparison='ANY'] - 'ANY', 'ALL' or 'SOME' (any letter case); it is written into the SQL
  * @returns {string} e.g. 'ANY (SELECT "salary" FROM "employees")'
+ * @throws {TypeError} comparison is anything else
  */
 function buildAnyAllSubquery(spec: Record<string, any>, comparison: string = "ANY"): string {
+  // A keyword cannot be a bind value, so only the three Oracle takes may reach the SQL.
+  if (!/^\s*(any|all|some)\s*$/i.test(comparison)) {
+    throw new TypeError(MSG.ANY_ALL_COMPARISON_INVALID(comparison));
+  }
   const { collection, field } = spec;
   return `${comparison} (SELECT ${quoteIdentifier(field as string)} FROM ${quoteIdentifier(collection)})`;
 }
