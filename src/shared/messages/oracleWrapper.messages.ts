@@ -296,6 +296,8 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] $lookup joinType "self" joins ${String(from).slice(0, 40)} to itself and ignores the rows so far, so it must be the first stage of an aggregate on ${String(from).slice(0, 40)}. Later in a pipeline (or from another collection) use joinType "inner" or "left" with as and select; its ON is <rows>.localField = <as>.foreignField.`,
   JOIN_SELECT_UNSUPPORTED: (type: unknown) =>
     `[buildJoinSQL] joinType "${String(type)}" does not apply select (it returns every column of the joined table). Leave select out and pick columns with a $project after the $lookup.`,
+  NULL_ORDERING: (op: unknown, field: unknown) =>
+    `[null comparison] ${String(op).slice(0, 40)} on ${JSON.stringify(String(field).slice(0, 64))} compares with null: an ordering comparison with NULL is never true in SQL. Test for null with $eq: null / $ne: null (IS NULL / IS NOT NULL) or $exists, and compare with a non-null value.`,
   CONNECT_BY_NO_PRIOR:
     '[connectBy] connectBy needs at least one "$PRIOR parentColumn" value, e.g. { MANAGER_ID: "$PRIOR ID" } (child column → "$PRIOR parent column"). Without PRIOR, Oracle compares two columns of the same row and returns only the start rows, with no error.',
 };

@@ -1457,7 +1457,7 @@ describe("unit: parseFilter ordering comparison with null (W8)", () => {
     expect([label, (err as Error).message.includes(String(SENTINEL))]).toEqual([label, false]);
   };
 
-  it('DEFECT: W8d: { COL: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and "COL" — bare, beside another bound, under $not / $or / $and (was "COL" > :where_COL_0 bound to NULL: never true)', () => {
+  it('W8d: { COL: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and "COL" — bare, beside another bound, under $not / $or / $and (was "COL" > :where_COL_0 bound to NULL: never true)', () => {
     for (const op of ORDERING) {
       refusesNull(`bare ${op}`, () => parseFilter({ A: { [op]: null } }), op, "A");
       refusesNull(`${op} beside a bound`, () => parseFilter({ A: { $gte: SENTINEL, [op]: null } }), op, "A");
@@ -1468,7 +1468,7 @@ describe("unit: parseFilter ordering comparison with null (W8)", () => {
     }
   });
 
-  it("DEFECT: W8e: $between / $notBetween with a null bound throws TypeError naming the operator and the field (was BETWEEN :min AND :max with NULL bound: >= NULL / <= NULL)", () => {
+  it("W8e: $between / $notBetween with a null bound throws TypeError naming the operator and the field (was BETWEEN :min AND :max with NULL bound: >= NULL / <= NULL)", () => {
     for (const op of ["$between", "$notBetween"]) {
       refusesNull(`${op} [null, x]`, () => parseFilter({ A: { [op]: [null, SENTINEL] } }), op, "A");
       refusesNull(`${op} [x, null]`, () => parseFilter({ A: { [op]: [SENTINEL, null] } }), op, "A");
@@ -1477,13 +1477,13 @@ describe("unit: parseFilter ordering comparison with null (W8)", () => {
     }
   });
 
-  it('DEFECT: W8f: a JSON path { "DOC.x": { $gt | $gte | $lt | $lte: null } } / $between with a null bound throws TypeError (was JSON_VALUE(...) IS NULL: rows with no value matched an ordering comparison)', () => {
+  it('W8f: a JSON path { "DOC.x": { $gt | $gte | $lt | $lte: null } } / $between with a null bound throws TypeError (was JSON_VALUE(...) IS NULL: rows with no value matched an ordering comparison)', () => {
     for (const op of ORDERING) refusesNull(`JSON path ${op}`, () => parseFilter({ "DOC.x": { [op]: null } }), op, "DOC.x");
     refusesNull("JSON path $between [null, x]", () => parseFilter({ "DOC.x": { $between: [null, SENTINEL] } }), "$between", "DOC.x");
     refusesNull("JSON path $between [x, null]", () => parseFilter({ "DOC.x": { $between: [SENTINEL, null] } }), "$between", "DOC.x");
   });
 
-  it("DEFECT: W8g: $elemMatch { $gt | $gte | $lt | $lte: null } (scalars or an element field) throws TypeError (was ?(@ > null) in the JSON path filter)", () => {
+  it("W8g: $elemMatch { $gt | $gte | $lt | $lte: null } (scalars or an element field) throws TypeError (was ?(@ > null) in the JSON path filter)", () => {
     for (const op of ORDERING) {
       refusesNull(`$elemMatch scalar ${op}`, () => parseFilter({ TAGS: { $elemMatch: { [op]: null } } }), op, "TAGS");
       refusesNull(`$elemMatch field ${op}`, () => parseFilter({ ITEMS: { $elemMatch: { qty: { [op]: null } } } }), op, "ITEMS");

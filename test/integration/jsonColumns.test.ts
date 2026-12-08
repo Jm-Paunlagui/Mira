@@ -124,7 +124,7 @@ describe("JSON columns: filters on paths", () => {
     await expect(docs.find({ "DOC.items": { $elemMatch: { sku: { $eq: {} } } } } as never).toArray()).rejects.toThrow(/compares with strings, numbers/);
   });
 
-  it('DEFECT: W8f/g: an ordering comparison with null on a path or in $elemMatch is refused (a path returned the rows with NO value: { "DOC.vip": { $gt: null } } gave [3])', async () => {
+  it('W8f/g: an ordering comparison with null on a path or in $elemMatch is refused (a path returned the rows with NO value: { "DOC.vip": { $gt: null } } gave [3])', async () => {
     const nullOrder = (op: string, col: string) =>
       new RegExp(`^(?=[\\s\\S]*${op.replace("$", "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col.replace(".", "\\.")}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
     // Today: JSON_VALUE(...) IS NULL — document 3 (no vip) matches "vip > null".

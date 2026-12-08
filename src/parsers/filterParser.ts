@@ -314,6 +314,9 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
       } else if ((val === null || val === undefined) && (op === "$eq" || op === "$ne")) {
         // A bound NULL never compares equal (or unequal) to anything: use IS [NOT] NULL.
         conditions.push(`${qField} ${op === "$eq" ? "IS NULL" : "IS NOT NULL"}`);
+      } else if (val === null) {
+        // An ordering comparison with NULL ("A" > NULL) is never true: refuse it.
+        throw new TypeError(MSG.NULL_ORDERING(op, field));
       } else if (val && typeof val === "object" && !Array.isArray(val) && !(val instanceof Date) && "$now" in val) {
         conditions.push(`${qField} ${COMPARISON_OPS[op]} ${_nowExpr(field, val.$now, binds, counter)}`);
       } else {
@@ -372,12 +375,15 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
         );
       }
     } else if (op === "$between") {
+      // A null bound makes the range test "A" >= NULL / "A" <= NULL: never true. Refuse it.
+      if (Array.isArray(val) && (val[0] === null || val[1] === null)) throw new TypeError(MSG.NULL_ORDERING(op, field));
       const bmin = counter.next(`where_${field}_min`);
       const bmax = counter.next(`where_${field}_max`);
       binds[bmin] = val[0];
       binds[bmax] = val[1];
       conditions.push(`${qField} BETWEEN :${bmin} AND :${bmax}`);
     } else if (op === "$notBetween") {
+      if (Array.isArray(val) && (val[0] === null || val[1] === null)) throw new TypeError(MSG.NULL_ORDERING(op, field));
       const bmin = counter.next(`where_${field}_min`);
       const bmax = counter.next(`where_${field}_max`);
       binds[bmin] = val[0];

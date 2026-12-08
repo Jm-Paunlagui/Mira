@@ -155,7 +155,7 @@ const refusesNull = (label: string, f: () => unknown, op: string, col: string) =
 };
 
 describe("unit: ordering comparison with null (W8)", () => {
-  it('DEFECT: W8a: simple form { COL: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and "COL" (was "COL" > :cond_0 bound to NULL: never true)', () => {
+  it('W8a: simple form { COL: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and "COL" (was "COL" > :cond_0 bound to NULL: never true)', () => {
     for (const op of ORDERING) {
       refusesNull(`$cond ${op}`, () => agg(cond({ D: { [op]: null } })), op, "D");
       refusesNull(`$cond $D-key ${op}`, () => agg(cond({ $D: { [op]: null } })), op, "D");
@@ -167,7 +167,7 @@ describe("unit: ordering comparison with null (W8)", () => {
     }
   });
 
-  it('DEFECT: W8b: expression form { $gt: ["$COL", null] } / { $gt: [null, "$COL"] } throws TypeError naming the operator and "COL" (was "COL" > NULL spliced as a literal: never true)', () => {
+  it('W8b: expression form { $gt: ["$COL", null] } / { $gt: [null, "$COL"] } throws TypeError naming the operator and "COL" (was "COL" > NULL spliced as a literal: never true)', () => {
     for (const op of ORDERING) {
       for (const [side, pair] of [["right", ["$D", null]], ["left", [null, "$D"]]] as const) {
         refusesNull(`$cond ${op} null ${side}`, () => agg(cond({ [op]: pair })), op, "D");
@@ -176,17 +176,19 @@ describe("unit: ordering comparison with null (W8)", () => {
         refusesNull(`recursive while ${op} null ${side}`, () => rec({ [op]: pair }), op, "D");
         refusesNull(`$or ${op} null ${side}`, () => agg(cond({ $or: [{ A: 1 }, { [op]: pair }] })), op, "D");
       }
+      // The other operand is not a column: the message says so instead of naming one.
+      refusesNull(`$cond ${op} expression vs null`, () => agg(cond({ [op]: [{ $add: ["$D", 1] }, null] })), op, "an expression");
     }
   });
 
-  it('DEFECT: W8c: $having { alias: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and the alias (was HAVING SUM("A") > :having_0 bound to NULL: no group returned)', () => {
+  it('W8c: $having { alias: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and the alias (was HAVING SUM("A") > :having_0 bound to NULL: no group returned)', () => {
     for (const op of ORDERING) {
       refusesNull(`$having ${op}`, () => agg([g, { $having: { t: { [op]: null } } }]), op, "t");
       refusesNull(`$having ${op} beside a valid bound`, () => agg([g, { $having: { t: { $gte: 1, [op]: null } } }]), op, "t");
     }
   });
 
-  it('DEFECT: W8h: $having { alias: { $eq: null } } / { $ne: null } builds HAVING <expr> IS NULL / IS NOT NULL with no bind (was = :having_0 / <> :having_0 bound to NULL: no group returned)', () => {
+  it('W8h: $having { alias: { $eq: null } } / { $ne: null } builds HAVING <expr> IS NULL / IS NOT NULL with no bind (was = :having_0 / <> :having_0 bound to NULL: no group returned)', () => {
     const eq = agg([g, { $having: { t: { $eq: null } } }]);
     expect(eq.sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R" HAVING SUM("A") IS NULL');
     expect(eq.binds).toEqual({});
@@ -200,7 +202,7 @@ describe("unit: ordering comparison with null (W8)", () => {
     expect(agg([g, { $having: { r: { $eq: null } } }]).sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R" HAVING "R" IS NULL');
   });
 
-  it('DEFECT: W8i: expression form with null on the LEFT { $eq: [null, "$D"] } / { $ne: [null, "$D"] } builds "D" IS NULL / IS NOT NULL through every caller (was NULL = "D" / NULL <> "D": never true)', () => {
+  it('W8i: expression form with null on the LEFT { $eq: [null, "$D"] } / { $ne: [null, "$D"] } builds "D" IS NULL / IS NOT NULL through every caller (was NULL = "D" / NULL <> "D": never true)', () => {
     for (const [op, test] of [["$eq", "IS NULL"], ["$ne", "IS NOT NULL"]] as const) {
       const left = { [op]: [null, "$D"] };
       // Same SQL as null on the right (M-22e), which already gets it right.
