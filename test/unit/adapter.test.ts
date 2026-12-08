@@ -2211,8 +2211,9 @@ describe("unit/adapter: a pool that is opening, creation hygiene and pool replac
 // ── Thick pool counts ──────────────────────────────────────────────────────────
 // In Thick mode connectionsInUse / connectionsOpen are OCI reads that wait on the pool's
 // mutex, which a native operation hung on a dead link holds forever: one such read froze the
-// whole process (chaos suite, health monitor's busy check). Mira must count in JS and ask the
-// driver only while none of its pool operations is in flight.
+// whole process (chaos suite, health monitor's busy check). OCI's own background threads hold it
+// too (idle-session age-out logging off over a stalled link: kpuspConnAgeOut in the hung stacks),
+// with no Mira call in flight, so there is no safe moment to ask: Mira never reads the counts.
 describe("Thick pool counts never wait on the driver", () => {
   const captureWarnings = async (fn: () => Promise<unknown>) => {
     const before = getLogger();
@@ -2223,7 +2224,7 @@ describe("Thick pool counts never wait on the driver", () => {
       setLogger(before);
     }
   };
-  it("counts connections in JS, reads the driver only while nothing is in flight, and says when counts are approximate", async () => {
+  it("counts connections in JS, never reads the driver's counts, and reports connectionsOpen as an estimate", async () => {
     let reads = 0;
     let nextConn: () => Promise<StubConn> = async () => conn();
     const pool = {
@@ -2242,20 +2243,19 @@ describe("Thick pool counts never wait on the driver", () => {
     const usage = async () => ((await a.getPoolStats()).pools as Record<string, Record<string, unknown>>).s_tally;
     try {
       await a.withConnection("s_tally", async () => 1);
-      // Idle: the driver is asked for connectionsOpen; in-use and limits come from Mira.
+      // Idle (nothing of Mira's in flight): still not read, since OCI's age-out may hold the mutex.
       reads = 0;
       let s = await usage();
-      expect(s).toMatchObject({ connectionsOpen: 3, connectionsInUse: 0, poolMin: 2, poolMax: 4 });
-      expect(s.countsApproximate).toBeUndefined();
-      expect(reads).toBe(1);
+      expect(reads).toBe(0);
+      expect(s).toMatchObject({ connectionsOpen: 2, connectionsInUse: 0, poolMin: 2, poolMax: 4, countsApproximate: true });
 
-      // A connection held by a caller counts as in use; nothing in flight, so still exact.
+      // A connection held by a caller counts as in use.
       let releaseHeld!: () => void;
       const held = a.withConnection("s_tally", () => new Promise<void>((r) => (releaseHeld = r)));
       await wait(10);
-      expect(await usage()).toMatchObject({ connectionsInUse: 1, connectionsOpen: 3 });
+      expect(await usage()).toMatchObject({ connectionsInUse: 1, connectionsOpen: 2 });
 
-      // A getConnection that never returns (a stalled link): the driver is not touched any more.
+      // A getConnection that never returns (a stalled link): counts unchanged, driver untouched.
       let finishHung!: (c: StubConn) => void;
       nextConn = () => new Promise<StubConn>((r) => (finishHung = r));
       const stuck = a.withConnection("s_tally", async () => 1).catch((e: Error) => e);
@@ -2263,7 +2263,7 @@ describe("Thick pool counts never wait on the driver", () => {
       reads = 0;
       s = await usage();
       expect(reads).toBe(0);
-      expect(s).toMatchObject({ connectionsInUse: 1, connectionsOpen: 3, countsApproximate: true });
+      expect(s).toMatchObject({ connectionsInUse: 1, connectionsOpen: 2, countsApproximate: true });
       expect(((await stuck) as MiraDbError).code).toBe("MIRA_ACQUIRE_TIMEOUT");
 
       // A close that fails leaves the connection with the driver: still counted.
@@ -2271,17 +2271,26 @@ describe("Thick pool counts never wait on the driver", () => {
       finishHung(conn()); // the late arrival is closed by the orphan guard
       await wait(10);
       await captureWarnings(() => a.withConnection("s_tally", async () => 1));
-      releaseHeld();
-      await held;
-      expect(await usage()).toMatchObject({ connectionsInUse: 1, connectionsOpen: 3 });
+      expect(await usage()).toMatchObject({ connectionsInUse: 2, connectionsOpen: 2 });
 
-      // A failed getConnection and a reconfigure settle their tally too.
+      // More in use than poolMin: the estimate follows the connections handed out.
+      nextConn = async () => conn();
+      let releaseThird!: () => void;
+      const third = a.withConnection("s_tally", () => new Promise<void>((r) => (releaseThird = r)));
+      await wait(10);
+      expect(await usage()).toMatchObject({ connectionsInUse: 3, connectionsOpen: 3, connectionsAvailable: 0 });
+      releaseThird();
+      releaseHeld();
+      await Promise.all([third, held]);
+      expect(await usage()).toMatchObject({ connectionsInUse: 1, connectionsOpen: 2 });
+
+      // A failed getConnection hands nothing out; a reconfigure changes no count.
       nextConn = async () => { throw new Error("ORA-00942: no such table"); };
       await a.withConnection("s_tally", async () => 1).catch(() => {});
       await pool.reconfigure();
       reads = 0;
-      expect((await usage()).countsApproximate).toBeUndefined();
-      expect(reads).toBe(1);
+      expect(await usage()).toMatchObject({ connectionsInUse: 1, connectionsOpen: 2, countsApproximate: true });
+      expect(reads).toBe(0);
     } finally {
       await a.closeAll();
       delete conns.s_tally;

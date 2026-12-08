@@ -160,7 +160,7 @@ mira.health.nudge("appDb");                  // check soon, outside the cadence
 
 | Field | |
 | --- | --- |
-| `pools[name]` | the driver's usage (`connectionsOpen`, `connectionsInUse`, `queueLength`, …) plus `zombieConnections` (connections dropped while a call on them was still hung) and `replacements`; or `{ opening: true }` / `{ error }`. In Thick mode, while a pool operation is in flight, `connectionsOpen` is the last value read safely and `countsApproximate: true` is set (asking the driver then could block the whole process behind a call hung on a dead link) |
+| `pools[name]` | the driver's usage (`connectionsOpen`, `connectionsInUse`, `queueLength`, …) plus `zombieConnections` (connections dropped while a call on them was still hung) and `replacements`; or `{ opening: true }` / `{ error }`. In Thick mode the driver's counts are never read (asking could block the whole process behind a native call hung on a dead link, including OCI's own idle-session clean-up): `connectionsInUse` is counted by Mira, `connectionsOpen` is the estimate max(`connectionsInUse`, `poolMin`), and `countsApproximate: true` is set |
 | `healthMetrics[name]` | `healthy`, `state` (`"closed"`, `"open"`, `"half-open"`), `lastCheck`, `consecutiveFailures`, `saturated` |
 | `abandoned` | process-wide `{ calls, pools, zombies }`: native work Mira stopped waiting for that is still running. It should fall back to 0 once the database answers again. |
 

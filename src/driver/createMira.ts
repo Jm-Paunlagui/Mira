@@ -61,8 +61,9 @@ interface Mira<P extends string = string> {
    * that is still running; `replacements`: how often the pool was replaced because its
    * connections were stuck on a link that stopped answering)
    * and their health records. A pool that is still opening is `{ opening: true }` (stats()
-   * never waits for it); one whose opening failed is `{ error }`. In Thick mode, while a pool
-   * operation is in flight, `connectionsOpen` is the last value read safely and `countsApproximate` is true. `abandoned` is process-wide:
+   * never waits for it); one whose opening failed is `{ error }`. In Thick mode the driver's counts are never read
+   * (the read can block the whole process): `connectionsInUse` is counted by Mira, `connectionsOpen` is the estimate
+   * max(connectionsInUse, poolMin), and `countsApproximate` is true. `abandoned` is process-wide:
    * the same counters summed over every pool name, closed pools included.
    */
   stats(): Promise<{ timestamp: string; pools: Record<string, unknown>; healthMetrics: Record<string, unknown>; abandoned: MiraAbandoned }>;
