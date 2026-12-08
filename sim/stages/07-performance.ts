@@ -9,13 +9,7 @@ import { T, type State } from "../lib/data";
 export async function performanceStage(sim: Sim, ctx: Ctx, state: State) {
   const { api, db, raw, rawCount } = ctx;
   const { model } = state;
-  const perf = api.createPerformance(db) as {
-    explainPlan: (q: unknown) => Promise<Record<string, unknown>[]>;
-    analyze: (t: string) => Promise<void>;
-    createMaterializedView: (n: string, q: unknown, o?: Record<string, unknown>) => Promise<{ acknowledged: boolean }>;
-    refreshMaterializedView: (n: string, m?: string) => Promise<void>;
-    dropMaterializedView: (n: string) => Promise<{ acknowledged: boolean }>;
-  };
+  const perf = api.createPerformance(db);
   const orders = new api.OracleCollection(T.ORDERS, db);
   const lines = new api.OracleCollection(T.LINES, db);
 

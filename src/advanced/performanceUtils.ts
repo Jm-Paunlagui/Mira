@@ -38,6 +38,7 @@
 
 import type { DbConnection } from "../driver/db";
 import type { QueryBuilder } from "../core/QueryBuilder";
+import type { TypedQuery } from "../typed/table";
 import { quoteIdentifier, inlineBinds } from "../shared/utils";
 import { oracleMongoWrapperMessages as MSG } from "../shared/messages";
 
@@ -66,25 +67,56 @@ function _wrapPrivilegeError(method: string, err: Error & { errorNum?: number; c
   throw new Error(MSG.wrapError(method, err, sql));
 }
 
+/** SQL text, a query, or a typed-table query. */
+type PerfQuery = QueryBuilder | TypedQuery<unknown, unknown, unknown> | string;
+
+/** One line of an execution plan, as DBMS_XPLAN.DISPLAY returns it. */
+export type ExplainPlanRow = { PLAN_TABLE_OUTPUT: string | null };
+
+/** Options of createMaterializedView(). */
+export type MaterializedViewOptions = {
+  refreshMode?: "fast" | "complete" | "force";
+  refreshOn?: "commit" | "demand";
+  buildMode?: "immediate" | "deferred";
+  orReplace?: boolean;
+};
+
+/**
+ * What createPerformance() returns. A type alias on purpose: an interface has no
+ * implicit index signature, so 3.x casts to Record<string, …> would stop compiling.
+ */
+export type MiraPerformance = {
+  explainPlan(queryBuilderOrSQL: PerfQuery): Promise<ExplainPlanRow[]>;
+  analyze(tableName: string): Promise<void>;
+  createMaterializedView(name: string, queryBuilderOrSQL: PerfQuery, options?: MaterializedViewOptions): Promise<{ acknowledged: boolean }>;
+  refreshMaterializedView(name: string, mode?: string): Promise<void>;
+  dropMaterializedView(name: string): Promise<{ acknowledged: boolean }>;
+};
+
 /**
  * Create a performance utility instance bound to a database connection.
  *
  * @param {Object} db - db handle from mira.db()
- * @returns {Object} Object with: explainPlan(), analyze(),
+ * @returns {MiraPerformance} Object with: explainPlan(), analyze(),
  *   createMaterializedView(), refreshMaterializedView(), dropMaterializedView()
  *
  * @example
  *   const perf = createPerformance(db);
  *   const plan = await perf.explainPlan(users.find({ active: true }));
+ *   console.log(plan.map((r) => r.PLAN_TABLE_OUTPUT).join("\n"));
+ *
+ * @example
+ *   // A typed-table query is passed as it is.
+ *   await perf.explainPlan(Emp.on(db).find({ SALARY: { $gt: 1000 } }));
  */
-function createPerformance(db: Record<string, any>): Record<string, unknown> {
+function createPerformance(db: Record<string, any>): MiraPerformance {
   return {
     /**
      * Get the execution plan for a query.
-     * @param {QueryBuilder|string} queryBuilderOrSQL
-     * @returns {Promise<Array>}
+     * @param {QueryBuilder|TypedQuery|string} queryBuilderOrSQL
+     * @returns {Promise<ExplainPlanRow[]>}
      */
-    async explainPlan(queryBuilderOrSQL: QueryBuilder | string): Promise<Array<unknown>> {
+    async explainPlan(queryBuilderOrSQL: PerfQuery): Promise<ExplainPlanRow[]> {
       return db.withConnection(async (conn: DbConnection) => {
         let sql;
         let binds: Record<string, unknown> = {};
@@ -93,9 +125,10 @@ function createPerformance(db: Record<string, any>): Record<string, unknown> {
           sql = queryBuilderOrSQL;
         } else if (
           queryBuilderOrSQL &&
-          typeof queryBuilderOrSQL._buildSQL === "function"
+          // A TypedQuery is this QueryBuilder (typed/table.ts); the cast only drops the typed view.
+          typeof (queryBuilderOrSQL as QueryBuilder)._buildSQL === "function"
         ) {
-          const built = queryBuilderOrSQL._buildSQL();
+          const built = (queryBuilderOrSQL as QueryBuilder)._buildSQL();
           sql = built.sql;
           binds = built.binds;
         } else {
@@ -156,11 +189,11 @@ function createPerformance(db: Record<string, any>): Record<string, unknown> {
     /**
      * Create a materialized view.
      * @param {string} name
-     * @param {QueryBuilder|string} queryBuilderOrSQL
-     * @param {Object} [options] - refreshMode, refreshOn, buildMode, orReplace
+     * @param {QueryBuilder|TypedQuery|string} queryBuilderOrSQL
+     * @param {MaterializedViewOptions} [options] - refreshMode, refreshOn, buildMode, orReplace
      * @returns {Promise<{ acknowledged: boolean }>}
      */
-    async createMaterializedView(name: string, queryBuilderOrSQL: QueryBuilder | string, options: { refreshMode?: "fast" | "complete" | "force"; refreshOn?: "commit" | "demand"; buildMode?: "immediate" | "deferred"; orReplace?: boolean } = {}): Promise<{ acknowledged: boolean; }> {
+    async createMaterializedView(name: string, queryBuilderOrSQL: PerfQuery, options: MaterializedViewOptions = {}): Promise<{ acknowledged: boolean; }> {
       return db.withConnection(async (conn: DbConnection) => {
         let selectSql;
 
@@ -168,10 +201,11 @@ function createPerformance(db: Record<string, any>): Record<string, unknown> {
           selectSql = queryBuilderOrSQL;
         } else if (
           queryBuilderOrSQL &&
-          typeof queryBuilderOrSQL._buildSQL === "function"
+          // A TypedQuery is this QueryBuilder (typed/table.ts); the cast only drops the typed view.
+          typeof (queryBuilderOrSQL as QueryBuilder)._buildSQL === "function"
         ) {
           // DDL cannot take bind values: the filter values become literals.
-          const built = queryBuilderOrSQL._buildSQL();
+          const built = (queryBuilderOrSQL as QueryBuilder)._buildSQL();
           selectSql = inlineBinds(built.sql, built.binds, "performance.createMaterializedView");
         } else {
           throw new Error(MSG.PERF_CREATE_MVIEW_INVALID_INPUT);

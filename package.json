@@ -1,6 +1,6 @@
 {
   "name": "@paunlagui/mira",
-  "version": "3.2.0",
+  "version": "4.0.0",
   "description": "MongoDB-style queries on Oracle: pass your pools to createMira(), get typed collections, pipelines and Oracle SQL with bind variables.",
   "keywords": [
     "oracle",
@@ -40,7 +40,8 @@
     "LICENSE",
     ".env.example",
     "docs/MIGRATION-3.0.md",
-    "docs/MIGRATION-3.2.md"
+    "docs/MIGRATION-3.2.md",
+    "docs/MIGRATION-4.0.md"
   ],
   "scripts": {
     "typecheck": "tsc -p .",

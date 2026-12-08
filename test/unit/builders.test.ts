@@ -234,6 +234,39 @@ describe("unit: parseFilter", () => {
     expect(parseFilter({ A: { $ltAny: spec, $gtAll: spec, $gteAny: spec, $lteAll: spec } }).whereClause.match(/(ANY|ALL)/g)?.length).toBe(4);
   });
 
+  it("4.0: $gtAny..$lteAll refuse an operand that is not { collection, field }", () => {
+    const bad: Array<[string, unknown]> = [
+      ["$gtAny", [100, 200]],
+      ["$lteAll", [3]],
+      ["$ltAny", "BONUS"],
+      ["$gteAll", 5],
+      ["$gtAny", null],
+      ["$gtAny", {}],
+      ["$gtAll", { collection: "B" }],
+      ["$ltAll", { collection: "", field: "A" }],
+      ["$lteAny", { collection: "B", field: 1 }],
+      ["$gteAny", { field: "A" }],
+    ];
+    for (const [op, operand] of bad) {
+      const build = () => parseFilter({ A: { [op]: operand } });
+      expect(build).toThrow(TypeError);
+      expect(build).toThrow(/takes \{ collection, field \}/);
+    }
+  });
+
+  it("4.0: $gtAny..$lteAll refuse where; other keys and where: undefined build the same SQL", () => {
+    const spec = { collection: "O", field: "AMT" };
+    expect(parseFilter({ A: { $gtAll: { ...spec, extra: 1 } } }).whereClause).toBe('WHERE "A" > ALL (SELECT "AMT" FROM "O")');
+    expect(parseFilter({ A: { $gtAll: { ...spec, where: undefined } } }).whereClause).toBe('WHERE "A" > ALL (SELECT "AMT" FROM "O")');
+    for (const op of ["$gtAll", "$gtAny"]) {
+      for (const where of [{ D: 1 }, {}, null]) {
+        const build = () => parseFilter({ A: { [op]: { ...spec, where } } });
+        expect(build).toThrow(TypeError);
+        expect(build).toThrow(/\.where is not supported/);
+      }
+    }
+  });
+
   it("$exists / $notExists subqueries: correlated, literal, and without match", () => {
     expect(parseFilter({ $exists: { collection: "O", match: { UID: "$ID", ST: "x" } } }).whereClause).toBe(
       'WHERE EXISTS (SELECT 1 FROM "O" WHERE "UID" = t0."ID" AND "ST" = :where_exists_ST_0)',

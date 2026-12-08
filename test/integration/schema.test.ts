@@ -135,6 +135,16 @@ describe("integration: performance utilities", () => {
     expect((await perf.explainPlan(`SELECT * FROM "${U}"`)).length).toBeGreaterThan(0);
   });
 
+  it("explainPlan rows are { PLAN_TABLE_OUTPUT: string | null }", async () => {
+    const plan = await perf.explainPlan(`SELECT * FROM "${U}"`);
+    expect(plan.length).toBeGreaterThan(0);
+    for (const row of plan) {
+      expect(Object.keys(row)).toEqual(["PLAN_TABLE_OUTPUT"]);
+      const line = row.PLAN_TABLE_OUTPUT;
+      expect(typeof line === "string" || line === null).toBe(true);
+    }
+  });
+
   it("analyze refreshes optimizer statistics", async () => {
     await coll(U).insertOne({ NAME: "Stat", EMAIL: "s@mira.test" });
     await perf.analyze(U);

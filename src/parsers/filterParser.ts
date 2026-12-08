@@ -46,7 +46,7 @@
  *   │ $nullif     │ NULLIF(col, value)                               │
  *   │ $subquery   │ Correlated subquery comparison                   │
  *   │ $inSelect   │ WHERE "field" IN (SELECT ...)                    │
- *   │ $gtAny, etc │ WHERE "field" > ANY/ALL (SELECT ...)             │
+ *   │ $gtAny, etc │ > ANY/ALL (SELECT …) of { collection, field }    │
  *   │ $and / $or  │ Logical AND / OR                                 │
  *   │ $nor / $not │ NOR / NOT                                        │
  *   │ $exists     │ EXISTS (SELECT 1 FROM ...)  (top-level)          │
@@ -484,8 +484,9 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
     ) {
       const cmpOp = op.replace(/Any/g, "").replace(/\$/g, "");
       const cmpMap: Record<string, string> = { gt: ">", lt: "<", gte: ">=", lte: "<=" };
-      const subCollection = quoteIdentifier(val.collection);
-      const subField = quoteIdentifier(val.field);
+      const { collection, field } = _anyAllOperand(op, val);
+      const subCollection = quoteIdentifier(collection);
+      const subField = quoteIdentifier(field);
       conditions.push(
         `${qField} ${cmpMap[cmpOp]} ANY (SELECT ${subField} FROM ${subCollection})`,
       );
@@ -497,8 +498,9 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
     ) {
       const cmpOp = op.replace(/All/g, "").replace(/\$/g, "");
       const cmpMap: Record<string, string> = { gt: ">", lt: "<", gte: ">=", lte: "<=" };
-      const subCollection = quoteIdentifier(val.collection);
-      const subField = quoteIdentifier(val.field);
+      const { collection, field } = _anyAllOperand(op, val);
+      const subCollection = quoteIdentifier(collection);
+      const subField = quoteIdentifier(field);
       conditions.push(
         `${qField} ${cmpMap[cmpOp]} ALL (SELECT ${subField} FROM ${subCollection})`,
       );
@@ -510,6 +512,34 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
   return conditions.length > 1
     ? `(${conditions.join(" AND ")})`
     : conditions[0];
+}
+
+// ─── _anyAllOperand ──────────────────────────────────────────────
+/**
+ * Checks the operand of $gtAny … $lteAll. Anything but an object with a
+ * non-empty string collection and field used to build
+ * SELECT "undefined" FROM "undefined", and a where was silently ignored.
+ * Other extra keys are ignored.
+ *
+ * @param {string} op - The operator, for the error message
+ * @param {unknown} val - The operand as given
+ * @returns {{ collection: string, field: string }} The two identifiers (not yet quoted)
+ * @throws {TypeError} The operand is not that shape, or has a where
+ */
+function _anyAllOperand(op: string, val: unknown): { collection: string; field: string } {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) {
+    const got = Array.isArray(val) ? "an array" : val === null ? "null" : `a ${typeof val}`;
+    throw new TypeError(MSG.ANY_ALL_OPERAND_INVALID(op, got));
+  }
+  if ("where" in val && val.where !== undefined) {
+    throw new TypeError(MSG.ANY_ALL_WHERE_UNSUPPORTED(op));
+  }
+  const collection = "collection" in val ? val.collection : undefined;
+  const field = "field" in val ? val.field : undefined;
+  if (typeof collection !== "string" || !collection || typeof field !== "string" || !field) {
+    throw new TypeError(MSG.ANY_ALL_OPERAND_INVALID(op, "an object without a non-empty string collection and field"));
+  }
+  return { collection, field };
 }
 
 // ─── _buildCorrelatedSubquery ────────────────────────────────────
