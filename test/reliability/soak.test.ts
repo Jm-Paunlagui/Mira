@@ -351,12 +351,31 @@ beforeAll(async () => {
   for (let i = 0; i < OPS; i++) if (i % 32 === 13) plannedFailures++;
 });
 
+/**
+ * The p95 of a stretch of windows, without its pauses: the second lowest of them.
+ * A shared runner gives single windows p95 spikes of 5 to 225 ms while p50 stays flat, so one
+ * window against one window fails at random. A real slowdown raises every window.
+ */
+const quietP95 = (p95s: number[]) => [...p95s].sort((a, b) => a - b)[1];
+const EDGE = 5; // windows compared at each end of the measured stretch
+const slowedDown = (measuredP95: number[]) =>
+  quietP95(measuredP95.slice(-EDGE)) > 2 * quietP95(measuredP95.slice(0, EDGE));
+
 afterAll(async () => {
   await dropIfExists(T);
   await mira.close();
 });
 
 describe("reliability: long soak, resources stay flat", () => {
+  it("the latency check ignores pauses and still sees a slowdown", () => {
+    // Measured windows of two CI runs that failed with nothing wrong (p50 flat at about 2 ms).
+    expect(slowedDown([4.65, 12.39, 50.09, 184.26, 5.08, 5.98, 70.7, 225.67, 5.77, 87.12, 5.34, 154.81, 145.1])).toBe(false);
+    expect(slowedDown([3.4, 3.1, 3.0, 3.3, 3.2, 3.1, 3.0, 3.2, 3.1, 3.0, 3.1, 3.0, 13.04])).toBe(false);
+    // Steady growth, and a step up that stays.
+    expect(slowedDown(Array.from({ length: 13 }, (_, i) => 3 + i * 0.5))).toBe(true);
+    expect(slowedDown([3, 3, 3, 3, 3, 3, 3, 9, 9, 9, 9, 9, 9])).toBe(true);
+  });
+
   it(
     `soak: ${OPS.toLocaleString("en-US")} mixed ops × ${WORKERS} workers — heap, RSS, server cursors, pool and p95 flat; zero connections left checked out`,
     async () => {
@@ -427,15 +446,15 @@ describe("reliability: long soak, resources stay flat", () => {
 
       // Latency. On a failure, print every window so the stall can be placed: event-loop lag
       // near the stall means the JS thread was blocked; lag near 0 means the database paused.
-      const last = measured[measured.length - 1];
-      if (last.p95 > 2 * measured[0].p95)
+      const slower = slowedDown(measured.map((s) => s.p95));
+      if (slower)
         console.log(
           `soak latency by window (ms):\n${samples
             .map((s, w) => `  w${w}${w < WARMUP ? " (warm-up)" : ""}: ops≤${s.ops} p50=${s.p50.toFixed(2)} p95=${s.p95.toFixed(2)} max=${s.max.toFixed(1)} loopLag=${s.loopLagMax.toFixed(1)}`)
             .join("\n")}`,
         );
       m(`${tag}: worst event-loop lag in a window`, Math.max(...samples.map((s) => s.loopLagMax)), "ms", "diagnostic: a JS-side pause vs a database-side one");
-      expect(last.p95).toBeLessThanOrEqual(2 * measured[0].p95);
+      expect(slower).toBe(false);
     },
     Math.max(120_000, OPS * 20),
   );
