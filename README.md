@@ -609,35 +609,35 @@ The context gives `schema` (an `OracleSchema`: `createTable`, `alterTable`, `dro
 ```js
 const schema = new OracleSchema(db);
 
-await schema.createTable("users", {
-    id: { type: "NUMBER", primaryKey: true, autoIncrement: true },
-    name: { type: "VARCHAR2(200)", notNull: true },
-    email: { type: "VARCHAR2(300)", notNull: true },
-    status: { type: "VARCHAR2(20)", default: "'active'" },
+await schema.createTable("USERS", {
+    ID: { type: "NUMBER", primaryKey: true, autoIncrement: true },
+    NAME: { type: "VARCHAR2(200)", notNull: true },
+    EMAIL: { type: "VARCHAR2(300)", notNull: true },
+    STATUS: { type: "VARCHAR2(20)", default: "'active'" },
 });
 ```
 
 ### Get a Collection (Table Reference)
 
 ```js
-const users = new OracleCollection("users", db);
+const users = new OracleCollection("USERS", db);
 ```
 
-This doesn't query anything yet — it just creates a reference to the `users` table.
+This doesn't query anything yet — it just creates a reference to the `USERS` table.
 
 ### Insert Data
 
 ```js
 // Insert one row
 const { insertedId } = await users.insertOne({
-    name: "Juan",
-    email: "juan@email.com",
+    NAME: "Juan",
+    EMAIL: "juan@email.com",
 });
 
 // Insert many rows at once (bulk insert — much faster than looping insertOne)
 await users.insertMany([
-    { name: "Maria", email: "maria@email.com" },
-    { name: "Pedro", email: "pedro@email.com" },
+    { NAME: "Maria", EMAIL: "maria@email.com" },
+    { NAME: "Pedro", EMAIL: "pedro@email.com" },
 ]);
 ```
 
@@ -647,14 +647,14 @@ await users.insertMany([
 
 ```js
 // Find one row
-const user = await users.findOne({ name: "Juan" });
+const user = await users.findOne({ NAME: "Juan" });
 // → { ID: 1, NAME: "Juan", EMAIL: "juan@email.com", STATUS: "active" }
 
 // Find all rows (returns an array)
 const allUsers = await users.find({}).toArray();
 
 // Find with a simple filter
-const activeUsers = await users.find({ status: "active" }).toArray();
+const activeUsers = await users.find({ STATUS: "active" }).toArray();
 ```
 
 > **Important:** `find()` returns a chainable query — it doesn't run until you call `.toArray()`, `.next()`, or `await` it.
@@ -664,29 +664,29 @@ const activeUsers = await users.find({ status: "active" }).toArray();
 ```js
 // Update one row — set the status field
 await users.updateOne(
-    { name: "Juan" }, // filter: find the row
-    { $set: { status: "premium" } }, // update: what to change
+    { NAME: "Juan" }, // filter: find the row
+    { $set: { STATUS: "premium" } }, // update: what to change
 );
 
 // Update all rows matching a filter
-await users.updateMany({ status: "trial" }, { $set: { status: "expired" } });
+await users.updateMany({ STATUS: "trial" }, { $set: { STATUS: "expired" } });
 ```
 
 ### Delete Data
 
 ```js
 // Delete one row
-await users.deleteOne({ name: "Pedro" });
+await users.deleteOne({ NAME: "Pedro" });
 
 // Delete all rows matching a filter
-await users.deleteMany({ status: "banned" });
+await users.deleteMany({ STATUS: "banned" });
 ```
 
 ### Count Rows
 
 ```js
 const total = await users.countDocuments({}); // count all
-const active = await users.countDocuments({ status: "active" }); // count with filter
+const active = await users.countDocuments({ STATUS: "active" }); // count with filter
 const approx = await users.estimatedDocumentCount(); // optimizer statistics, no table scan
 ```
 
@@ -712,13 +712,13 @@ await users.drop(); // ⚠️ Permanent! Deletes the table and all its data
 
 ### Filters from request input
 
-A filter is a small query language, so a request body or query string must never become one as is. `?name[$ne]=x` arrives as `{ name: { $ne: "x" } }`. `sanitizeFilter()` keeps plain values (string, number, boolean, null, Date) as equality and refuses every operator, nested object and list:
+A filter is a small query language, so a request body or query string must never become one as is. `?NAME[$ne]=x` arrives as `{ NAME: { $ne: "x" } }`. `sanitizeFilter()` keeps plain values (string, number, boolean, null, Date) as equality and refuses every operator, nested object and list:
 
 ```js
 import { sanitizeFilter } from "@paunlagui/mira";
 
-// GET /users?city=Cebu&status=active
-await users.find({ ...sanitizeFilter(req.query), tenantId: user.tenantId }).toArray();
+// GET /users?CITY=Cebu&STATUS=active
+await users.find({ ...sanitizeFilter(req.query), TENANT_ID: user.tenantId }).toArray();
 ```
 
 Add operators in code, from values you took out of the input. See [SECURITY.md](SECURITY.md) for what Mira binds and which inputs are SQL by design.
@@ -729,43 +729,43 @@ Instead of just `{ field: value }`, you can use `$operators` for comparisons:
 
 ```js
 // Greater than / less than
-await users.find({ age: { $gt: 18 } }).toArray(); // age > 18
-await users.find({ age: { $gte: 18 } }).toArray(); // age >= 18
-await users.find({ price: { $lt: 100 } }).toArray(); // price < 100
-await users.find({ price: { $lte: 100 } }).toArray(); // price <= 100
+await users.find({ AGE: { $gt: 18 } }).toArray(); // AGE > 18
+await users.find({ AGE: { $gte: 18 } }).toArray(); // AGE >= 18
+await users.find({ PRICE: { $lt: 100 } }).toArray(); // PRICE < 100
+await users.find({ PRICE: { $lte: 100 } }).toArray(); // PRICE <= 100
 
 // Not equal
-await users.find({ status: { $ne: "inactive" } }).toArray();
+await users.find({ STATUS: { $ne: "inactive" } }).toArray();
 
 // In a list / not in a list
-await users.find({ status: { $in: ["active", "premium"] } }).toArray();
-await users.find({ role: { $nin: ["banned", "deleted"] } }).toArray();
+await users.find({ STATUS: { $in: ["active", "premium"] } }).toArray();
+await users.find({ ROLE: { $nin: ["banned", "deleted"] } }).toArray();
 
 // Between a range
-await users.find({ age: { $between: [18, 65] } }).toArray();
+await users.find({ AGE: { $between: [18, 65] } }).toArray();
 
 // Check if a field is NOT null
-await users.find({ email: { $exists: true } }).toArray();
-await users.find({ email: { $ne: null } }).toArray(); // same: IS NOT NULL ({ $eq: null } is IS NULL)
+await users.find({ EMAIL: { $exists: true } }).toArray();
+await users.find({ EMAIL: { $ne: null } }).toArray(); // same: IS NOT NULL ({ $eq: null } is IS NULL)
 
 // Compare with the database clock (never the app's)
-await sessions.find({ last_seen: { $gte: { $now: { minus: { minutes: 30 } } } } }).toArray();
+await sessions.find({ LAST_SEEN: { $gte: { $now: { minus: { minutes: 30 } } } } }).toArray();
 // $now is the database server's wall-clock time as a plain TIMESTAMP, the same value
 // $currentDate stores, so DATE / TIMESTAMP columns compare correctly whatever the app's
 // time zone. For a TIMESTAMP WITH TIME ZONE column add withTimeZone: true.
-await events.find({ at_tz: { $lt: { $now: { withTimeZone: true } } } }).toArray();
+await events.find({ AT_TZ: { $lt: { $now: { withTimeZone: true } } } }).toArray();
 
 // Pattern matching
-await users.find({ name: { $like: "J%" } }).toArray(); // SQL LIKE
-await users.find({ name: { $regex: "^J" } }).toArray(); // Regular expression
-await users.find({ name: { $regex: "^j", $options: "i" } }).toArray(); // $options needs a sibling $regex (alone: TypeError)
+await users.find({ NAME: { $like: "J%" } }).toArray(); // SQL LIKE
+await users.find({ NAME: { $regex: "^J" } }).toArray(); // Regular expression
+await users.find({ NAME: { $regex: "^j", $options: "i" } }).toArray(); // $options needs a sibling $regex (alone: TypeError)
 
 // Compare with a correlated subquery: a $subquery is a value and must be compared
-await employees.find({ salary: { $gt: { $subquery: { collection: "employees", aggregate: "$avg", field: "salary", where: { dept: "$outer.dept" } } } } }).toArray();
-// { salary: { $subquery: … } } with no comparison throws a TypeError
+await employees.find({ SALARY: { $gt: { $subquery: { collection: "EMPLOYEES", aggregate: "$avg", field: "SALARY", where: { DEPT: "$outer.DEPT" } } } } }).toArray();
+// { SALARY: { $subquery: … } } with no comparison throws a TypeError
 
 // Combine multiple conditions on the same field
-await users.find({ age: { $gte: 18, $lte: 65 } }).toArray();
+await users.find({ AGE: { $gte: 18, $lte: 65 } }).toArray();
 ```
 
 ### Logical Operators (OR, AND, NOR, NOT)
@@ -774,35 +774,35 @@ await users.find({ age: { $gte: 18, $lte: 65 } }).toArray();
 // OR — either condition matches
 await users
     .find({
-        $or: [{ city: "Manila" }, { city: "Cebu" }],
+        $or: [{ CITY: "Manila" }, { CITY: "Cebu" }],
     })
     .toArray();
 
 // AND — all conditions match (explicit)
 await users
     .find({
-        $and: [{ age: { $gte: 18 } }, { status: "active" }],
+        $and: [{ AGE: { $gte: 18 } }, { STATUS: "active" }],
     })
     .toArray();
 
 // NOR — none of the conditions match
 await users
     .find({
-        $nor: [{ status: "banned" }, { status: "deleted" }],
+        $nor: [{ STATUS: "banned" }, { STATUS: "deleted" }],
     })
     .toArray();
 
 // NOT — negate a condition
 await users
     .find({
-        $not: { status: "inactive" },
+        $not: { STATUS: "inactive" },
     })
     .toArray();
 
 // NOT on one field — any field operators inside
-await users.find({ age: { $not: { $gt: 65 } } }).toArray(); // NOT ("age" > :b)
+await users.find({ AGE: { $not: { $gt: 65 } } }).toArray(); // NOT ("AGE" > :b)
 // Like $ne / $nin, a row whose column is NULL does not match (SQL NOT). To include those rows:
-await users.find({ $or: [{ age: null }, { age: { $not: { $gt: 65 } } }] }).toArray();
+await users.find({ $or: [{ AGE: null }, { AGE: { $not: { $gt: 65 } } }] }).toArray();
 ```
 
 ### Chaining: Sort, Limit, Skip, Project
@@ -811,19 +811,19 @@ await users.find({ $or: [{ age: null }, { age: { $not: { $gt: 65 } } }] }).toArr
 
 ```js
 const results = await users
-    .find({ status: "active" }) // WHERE status = 'active'
-    .sort({ name: 1 }) // ORDER BY name ASC (use -1 for DESC)
+    .find({ STATUS: "active" }) // WHERE STATUS = 'active'
+    .sort({ NAME: 1 }) // ORDER BY NAME ASC (use -1 for DESC)
     .skip(20) // OFFSET 20 ROWS (skip first 20)
     .limit(10) // FETCH FIRST 10 ROWS ONLY
-    .project({ name: 1, email: 1 }) // SELECT name, email (only these columns)
+    .project({ NAME: 1, EMAIL: 1 }) // SELECT NAME, EMAIL (only these columns)
     .toArray(); // Execute and return rows
 ```
 
-**Sort direction:** `1` = ascending (A→Z, 0→9), `-1` = descending (Z→A, 9→0). To place NULLs, give an object: `{ city: { order: 1, nulls: "first" } }` → `ORDER BY "city" ASC NULLS FIRST` (`nulls`: `"first"` or `"last"`). The same form works in a pipeline `$sort`, a window's `orderBy` and an accumulator's `orderBy`.
+**Sort direction:** `1` = ascending (A→Z, 0→9), `-1` = descending (Z→A, 9→0). To place NULLs, give an object: `{ CITY: { order: 1, nulls: "first" } }` → `ORDER BY "CITY" ASC NULLS FIRST` (`nulls`: `"first"` or `"last"`). The same form works in a pipeline `$sort`, a window's `orderBy` and an accumulator's `orderBy`.
 
-**Ties:** `.sort({ score: -1 }).limit(3, { withTies: true })` → `FETCH FIRST 3 ROWS WITH TIES`: rows tied with the third on the sort keys are kept too. It needs a `sort()`; without one Oracle would silently return exactly 3 rows, so Mira throws.
+**Ties:** `.sort({ SCORE: -1 }).limit(3, { withTies: true })` → `FETCH FIRST 3 ROWS WITH TIES`: rows tied with the third on the sort keys are kept too. It needs a `sort()`; without one Oracle would silently return exactly 3 rows, so Mira throws.
 
-**Projection:** `{ name: 1, email: 1 }` = include only name and email. `{ password: 0 }` = exclude password, include everything else.
+**Projection:** `{ NAME: 1, EMAIL: 1 }` = include only NAME and EMAIL. `{ PASSWORD: 0 }` = exclude PASSWORD, include everything else.
 
 ### Terminal Methods (What Actually Runs the Query)
 
@@ -838,41 +838,41 @@ const results = await users
 
 ```js
 // You can also just await find() directly — same as .toArray()
-const rows = await users.find({ status: "active" });
+const rows = await users.find({ STATUS: "active" });
 ```
 
 ### Update Operators
 
 ```js
 // $set — set specific fields
-await users.updateOne({ id: 1 }, { $set: { status: "premium", tier: "gold" } });
+await users.updateOne({ ID: 1 }, { $set: { STATUS: "premium", TIER: "gold" } });
 
 // $inc — increment a number
-await users.updateOne({ id: 1 }, { $inc: { loginCount: 1 } });
+await users.updateOne({ ID: 1 }, { $inc: { LOGIN_COUNT: 1 } });
 
 // $mul — multiply a number
 await products.updateMany(
-    { category: "electronics" },
-    { $mul: { price: 0.9 } },
+    { CATEGORY: "electronics" },
+    { $mul: { PRICE: 0.9 } },
 ); // 10% off
 
 // $min / $max — set to the lesser/greater value
-await users.updateOne({ id: 1 }, { $min: { lowScore: 50 } }); // LEAST(lowScore, 50)
-await users.updateOne({ id: 1 }, { $max: { highScore: 99 } }); // GREATEST(highScore, 99)
+await users.updateOne({ ID: 1 }, { $min: { LOW_SCORE: 50 } }); // LEAST(LOW_SCORE, 50)
+await users.updateOne({ ID: 1 }, { $max: { HIGH_SCORE: 99 } }); // GREATEST(HIGH_SCORE, 99)
 
 // $currentDate — set to current timestamp
-await users.updateOne({ id: 1 }, { $currentDate: { lastLogin: true } }); // SYSDATE
+await users.updateOne({ ID: 1 }, { $currentDate: { LAST_LOGIN: true } }); // SYSDATE
 
 // $unset — set a field to NULL
-await users.updateOne({ id: 1 }, { $unset: { temporaryNote: "" } });
+await users.updateOne({ ID: 1 }, { $unset: { TEMPORARY_NOTE: "" } });
 
 // Combine multiple operators in one call
 await users.updateOne(
-    { id: 1 },
+    { ID: 1 },
     {
-        $set: { status: "premium" },
-        $inc: { loginCount: 1 },
-        $currentDate: { updatedAt: true },
+        $set: { STATUS: "premium" },
+        $inc: { LOGIN_COUNT: 1 },
+        $currentDate: { UPDATED_AT: true },
     },
 );
 ```
@@ -882,40 +882,40 @@ await users.updateOne(
 ```js
 // Find a row, update it, and return the original (or updated) document
 const original = await users.findOneAndUpdate(
-    { id: 1 },
-    { $set: { status: "premium" } },
+    { ID: 1 },
+    { $set: { STATUS: "premium" } },
     { returnDocument: "before" }, // "before" = return old value, "after" = return new value
 );
 
 // Find and delete — returns the deleted document
-const deleted = await users.findOneAndDelete({ status: "inactive" });
+const deleted = await users.findOneAndDelete({ STATUS: "inactive" });
 
 // Find and replace — replace the entire row (except the ID)
 await users.findOneAndReplace(
-    { id: 1 },
-    { name: "New Name", email: "new@email.com", status: "active" },
+    { ID: 1 },
+    { NAME: "New Name", EMAIL: "new@email.com", STATUS: "active" },
 );
 ```
 
 ### Distinct Values
 
 ```js
-const cities = await users.distinct("city"); // All unique city values
-const activeCities = await users.distinct("city", { status: "active" }); // With filter
+const cities = await users.distinct("CITY"); // All unique city values
+const activeCities = await users.distinct("CITY", { STATUS: "active" }); // With filter
 ```
 
 ### Indexes
 
 ```js
 // Create an index (speeds up queries on that column)
-await users.createIndex({ email: 1 }, { unique: true }); // unique index
-await users.createIndex({ name: 1, status: 1 }); // compound index
+await users.createIndex({ EMAIL: 1 }, { unique: true }); // unique index
+await users.createIndex({ NAME: 1, STATUS: 1 }); // compound index
 
 // List all indexes
 const indexes = await users.getIndexes();
 
 // Drop an index
-await users.dropIndex("IDX_users_email");
+await users.dropIndex("IDX_USERS_EMAIL");
 ```
 
 ---
@@ -935,14 +935,14 @@ An aggregation pipeline is an **ordered array of stages**. Data flows through ea
 ```js
 // "Top 5 regions by total completed sales"
 const report = await orders.aggregate([
-    { $match: { status: "completed" } }, // Step 1: filter
-    { $group: { _id: "$region", total: { $sum: "$amount" } } }, // Step 2: group & sum
+    { $match: { STATUS: "completed" } }, // Step 1: filter
+    { $group: { _id: "$REGION", total: { $sum: "$AMOUNT" } } }, // Step 2: group & sum
     { $sort: { total: -1 } }, // Step 3: sort descending
     { $limit: 5 }, // Step 4: top 5 only
 ]);
 ```
 
-> **The `$` prefix rule:** `"$region"` means "the value of the region column." Without `$`, it's a literal string.
+> **The `$` prefix rule:** `"$REGION"` means "the value of the REGION column." Without `$`, it's a literal string.
 
 ### Pipeline Stages
 
@@ -977,12 +977,12 @@ Used inside `$group`, `$project`, and `$addFields`:
 await orders.aggregate([
     {
         $group: {
-            _id: "$customerId", // GROUP BY customerId
-            totalSpent: { $sum: "$amount" }, // SUM(amount)
+            _id: "$CUSTOMER_ID", // GROUP BY CUSTOMER_ID
+            totalSpent: { $sum: "$AMOUNT" }, // SUM(AMOUNT)
             orderCount: { $count: "*" }, // COUNT(*)
-            avgOrder: { $avg: "$amount" }, // AVG(amount)
-            biggest: { $max: "$amount" }, // MAX(amount)
-            smallest: { $min: "$amount" }, // MIN(amount)
+            avgOrder: { $avg: "$AMOUNT" }, // AVG(AMOUNT)
+            biggest: { $max: "$AMOUNT" }, // MAX(AMOUNT)
+            smallest: { $min: "$AMOUNT" }, // MIN(AMOUNT)
         },
     },
     { $sort: { totalSpent: -1 } },
@@ -991,22 +991,22 @@ await orders.aggregate([
 
 `$group` `_id` is `"$COL"`, an object of columns `{ alias: "$COL" }`, `null` (one group over all rows) or `$rollup` / `$cube` / `$groupingSets`. An array `_id` that holds a `"$COL"` (`["$R"]`) throws a `TypeError`: before 3.2 it was ignored and the accumulators ran over the whole table as one group.
 
-**Statistics and lists (2.1).** Each takes a column (`"$amount"`), an expression, or an options object with `input`:
+**Statistics and lists (2.1).** Each takes a column (`"$AMOUNT"`), an expression, or an options object with `input`:
 
 ```js
 await orders.aggregate([
     {
         $group: {
-            _id: "$region",
-            customers: { $countDistinct: "$customerId" }, // COUNT(DISTINCT customerId)
-            medianTicket: { $median: "$amount" }, // MEDIAN(amount)
-            spread: { $stdDevSamp: "$amount" }, // STDDEV_SAMP (also $stdDevPop)
-            p90: { $percentile: { input: "$amount", p: 0.9 } }, // PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY amount)
-            p10p90: { $percentile: { input: "$amount", p: [0.1, 0.9] } }, // a list of p → a JS array [p10, p90]
-            p90disc: { $percentile: { input: "$amount", p: 0.9, method: "discrete" } }, // PERCENTILE_DISC
-            receipts: { $push: { input: "$receiptNo", orderBy: { receiptNo: 1 } } }, // JS array, NULLs kept
-            products: { $addToSet: "$product" }, // JS array, each value once
-            productList: { $listAgg: { input: "$product", separator: ", ", distinct: true } }, // one string (LISTAGG)
+            _id: "$REGION",
+            customers: { $countDistinct: "$CUSTOMER_ID" }, // COUNT(DISTINCT CUSTOMER_ID)
+            medianTicket: { $median: "$AMOUNT" }, // MEDIAN(AMOUNT)
+            spread: { $stdDevSamp: "$AMOUNT" }, // STDDEV_SAMP (also $stdDevPop)
+            p90: { $percentile: { input: "$AMOUNT", p: 0.9 } }, // PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY AMOUNT)
+            p10p90: { $percentile: { input: "$AMOUNT", p: [0.1, 0.9] } }, // a list of p → a JS array [p10, p90]
+            p90disc: { $percentile: { input: "$AMOUNT", p: 0.9, method: "discrete" } }, // PERCENTILE_DISC
+            receipts: { $push: { input: "$RECEIPT_NO", orderBy: { RECEIPT_NO: 1 } } }, // JS array, NULLs kept
+            products: { $addToSet: "$PRODUCT" }, // JS array, each value once
+            productList: { $listAgg: { input: "$PRODUCT", separator: ", ", distinct: true } }, // one string (LISTAGG)
         },
     },
 ]);
@@ -1022,7 +1022,7 @@ await orders.aggregate([
 ```js
 // Only show regions with total sales over 10,000
 await sales.aggregate([
-    { $group: { _id: "$region", total: { $sum: "$amount" } } },
+    { $group: { _id: "$REGION", total: { $sum: "$AMOUNT" } } },
     { $having: { total: { $gt: 10000 } } }, // filters AFTER the GROUP BY
     { $sort: { total: -1 } },
 ]);
@@ -1036,14 +1036,14 @@ The operators are `$gt`, `$gte`, `$lt`, `$lte`, `$eq` and `$ne`; several on one 
 await users.aggregate([
     {
         $project: {
-            name: 1, // include as-is
-            upperName: { $toUpper: "$name" }, // UPPER(name)
-            displayName: { $ifNull: ["$nickname", "$name"] }, // COALESCE(nickname, name)
-            fullName: { $concat: ["$firstName", "$lastName"] }, // firstName || lastName
+            NAME: 1, // include as-is
+            upperName: { $toUpper: "$NAME" }, // UPPER(NAME)
+            displayName: { $ifNull: ["$NICKNAME", "$NAME"] }, // COALESCE(NICKNAME, NAME)
+            fullName: { $concat: ["$FIRST_NAME", "$LAST_NAME"] }, // FIRST_NAME || LAST_NAME
             tier: {
                 $cond: {
                     // CASE WHEN ... THEN ... ELSE ... END
-                    if: { totalSpent: { $gte: 10000 } },
+                    if: { TOTAL_SPENT: { $gte: 10000 } },
                     then: "VIP",
                     else: "Regular",
                 },
@@ -1060,26 +1060,26 @@ await users.aggregate([
 await orders.aggregate([
     {
         $lookup: {
-            from: "customers", // table to join
-            localField: "customerId", // column in orders
-            foreignField: "id", // column in customers
+            from: "CUSTOMERS", // table to join
+            localField: "CUSTOMER_ID", // column in ORDERS
+            foreignField: "ID", // column in CUSTOMERS
             as: "cust", // alias
             joinType: "left", // left | right | inner | full | cross | self | natural
         },
     },
-    { $project: { orderId: 1, amount: 1, "cust.name": 1 } },
+    { $project: { ORDER_ID: 1, AMOUNT: 1, NAME: 1 } },
 ]);
 
 // Multi-condition join
 await orders.aggregate([
     {
         $lookup: {
-            from: "inventory",
+            from: "INVENTORY",
             as: "stock",
             joinType: "inner",
             on: [
-                { localField: "productId", foreignField: "id" },
-                { localField: "warehouseId", foreignField: "warehouseId" },
+                { localField: "PRODUCT_ID", foreignField: "ID" },
+                { localField: "WAREHOUSE_ID", foreignField: "WAREHOUSE_ID" },
             ],
         },
     },
@@ -1092,9 +1092,9 @@ await orders.aggregate([
 await employees.aggregate([
     {
         $lookup: {
-            from: "employees",
-            localField: "managerId",
-            foreignField: "id",
+            from: "EMPLOYEES",
+            localField: "MANAGER_ID",
+            foreignField: "ID",
             as: "manager",
             joinType: "self",
         },
@@ -1171,16 +1171,16 @@ const txManager = new Transaction(db);
 
 await txManager.withTransaction(async (session) => {
     // Everything inside here uses the SAME database connection
-    const orders = session.collection("orders");
-    const payments = session.collection("payments");
+    const orders = session.collection("ORDERS");
+    const payments = session.collection("PAYMENTS");
 
-    await orders.insertOne({ item: "laptop", qty: 1, total: 50000 });
+    await orders.insertOne({ ITEM: "laptop", QTY: 1, TOTAL: 50000 });
 
     // Create a savepoint — a checkpoint you can roll back to
     await session.savepoint("after_order");
 
     try {
-        await payments.insertOne({ amount: -999 }); // this might fail
+        await payments.insertOne({ AMOUNT: -999 }); // this might fail
     } catch (err) {
         // Roll back to the savepoint — the order insert is preserved
         await session.rollbackTo("after_order");
@@ -1197,10 +1197,10 @@ Insert if the row doesn't exist, update if it does:
 ```js
 // Match on id — update salary if found, insert if not
 await employees.merge(
-    { id: 10, name: "Ana", salary: 60000 },
-    { localField: "id", foreignField: "id" },
+    { ID: 10, NAME: "Ana", SALARY: 60000 },
+    { localField: "ID", foreignField: "ID" },
     {
-        whenMatched: { $set: { salary: 60000 } },
+        whenMatched: { $set: { SALARY: 60000 } },
         whenNotMatched: "insert",
     },
 );
@@ -1224,20 +1224,20 @@ Combine results from two queries:
 ```js
 // UNION — combine and remove duplicates
 const allVip = await OracleCollection.union(
-    users.find({ tier: "gold" }).project({ name: 1, email: 1 }),
-    users.find({ tier: "platinum" }).project({ name: 1, email: 1 }),
+    users.find({ TIER: "gold" }).project({ NAME: 1, EMAIL: 1 }),
+    users.find({ TIER: "platinum" }).project({ NAME: 1, EMAIL: 1 }),
 );
 
 // INTERSECT — only rows appearing in BOTH queries
 const overlap = await OracleCollection.intersect(
-    users.find({ dept: "A" }).project({ name: 1 }),
-    users.find({ status: "premium" }).project({ name: 1 }),
+    users.find({ DEPT: "A" }).project({ NAME: 1 }),
+    users.find({ STATUS: "premium" }).project({ NAME: 1 }),
 );
 
 // MINUS — rows in first query but NOT in second
 const aOnly = await OracleCollection.minus(
-    users.find({ dept: "A" }).project({ name: 1 }),
-    users.find({ dept: "B" }).project({ name: 1 }),
+    users.find({ DEPT: "A" }).project({ NAME: 1 }),
+    users.find({ DEPT: "B" }).project({ NAME: 1 }),
 );
 ```
 
@@ -1249,14 +1249,14 @@ Execute multiple operations in a single transaction:
 
 ```js
 await users.bulkWrite([
-    { insertOne: { document: { name: "Alex", status: "active" } } },
+    { insertOne: { document: { NAME: "Alex", STATUS: "active" } } },
     {
         updateOne: {
-            filter: { name: "Juan" },
-            update: { $set: { status: "premium" } },
+            filter: { NAME: "Juan" },
+            update: { $set: { STATUS: "premium" } },
         },
     },
-    { deleteOne: { filter: { name: "Pedro" } } },
+    { deleteOne: { filter: { NAME: "Pedro" } } },
 ]);
 ```
 
@@ -1266,30 +1266,30 @@ await users.bulkWrite([
 const schema = new OracleSchema(db);
 
 // Alter table
-await schema.alterTable("users", { addColumn: { phone: "VARCHAR2(20)" } });
-await schema.alterTable("users", { dropColumn: "phone" });
-await schema.alterTable("users", {
-    renameColumn: { from: "phone", to: "mobile" },
+await schema.alterTable("USERS", { addColumn: { PHONE: "VARCHAR2(20)" } });
+await schema.alterTable("USERS", { dropColumn: "PHONE" });
+await schema.alterTable("USERS", {
+    renameColumn: { from: "PHONE", to: "MOBILE" },
 });
-await schema.alterTable("users", {
-    addConstraint: { type: "UNIQUE", columns: ["email"], name: "UQ_email" },
+await schema.alterTable("USERS", {
+    addConstraint: { type: "UNIQUE", columns: ["EMAIL"], name: "UQ_email" },
 });
 
 // Other table operations
-await schema.truncateTable("temp_data"); // Remove all rows (faster than DELETE)
-await schema.renameTable("old_name", "new_name");
-await schema.dropTable("temp_data", { cascade: true, ifExists: true });
+await schema.truncateTable("TEMP_DATA"); // Remove all rows (faster than DELETE)
+await schema.renameTable("OLD_NAME", "NEW_NAME");
+await schema.dropTable("TEMP_DATA", { cascade: true, ifExists: true });
 
 // Sequences
-await schema.createSequence("order_seq", { startWith: 1000, incrementBy: 1 });
+await schema.createSequence("ORDER_SEQ", { startWith: 1000, incrementBy: 1 });
 
 // Views
 await schema.createView(
-    "active_users",
-    users.find({ status: "active" }).project({ id: 1, name: 1, email: 1 }),
+    "ACTIVE_USERS",
+    users.find({ STATUS: "active" }).project({ ID: 1, NAME: 1, EMAIL: 1 }),
     { orReplace: true },
 );
-await schema.dropView("active_users", { ifExists: true });
+await schema.dropView("ACTIVE_USERS", { ifExists: true });
 ```
 
 ### DCL — Permissions
@@ -1297,8 +1297,8 @@ await schema.dropView("active_users", { ifExists: true });
 ```js
 const dcl = new OracleDCL(db);
 
-await dcl.grant(["SELECT", "INSERT"], "orders", "app_user");
-await dcl.revoke(["DELETE"], "orders", "app_user");
+await dcl.grant(["SELECT", "INSERT"], "ORDERS", "APP_USER");
+await dcl.revoke(["DELETE"], "ORDERS", "APP_USER");
 ```
 
 ---
@@ -1319,8 +1319,8 @@ await orders.aggregate([
             rank: {
                 $window: {
                     fn: "RANK",
-                    partitionBy: "region",
-                    orderBy: { amount: -1 },
+                    partitionBy: "REGION",
+                    orderBy: { AMOUNT: -1 },
                 },
             },
 
@@ -1328,9 +1328,9 @@ await orders.aggregate([
             prevAmount: {
                 $window: {
                     fn: "LAG",
-                    field: "amount",
+                    field: "AMOUNT",
                     offset: 1,
-                    partitionBy: "customerId",
+                    partitionBy: "CUSTOMER_ID",
                 },
             },
 
@@ -1338,9 +1338,9 @@ await orders.aggregate([
             runningTotal: {
                 $window: {
                     fn: "SUM",
-                    field: "amount",
-                    partitionBy: "customerId",
-                    orderBy: { date: 1 },
+                    field: "AMOUNT",
+                    partitionBy: "CUSTOMER_ID",
+                    orderBy: { DATE: 1 },
                 },
             },
 
@@ -1348,8 +1348,8 @@ await orders.aggregate([
             movingAvg: {
                 $window: {
                     fn: "AVG",
-                    field: "amount",
-                    orderBy: { date: 1 },
+                    field: "AMOUNT",
+                    orderBy: { DATE: 1 },
                     frame: "ROWS BETWEEN 2 PRECEDING AND CURRENT ROW",
                 },
             },
@@ -1379,14 +1379,14 @@ await orders.aggregate([
 
 - `default` (LAG / LEAD): the value for rows whose offset falls outside the partition, instead of NULL. Numbers and `null` are written as literals; strings and dates are bound.
 - `ignoreNulls: true` (LAG / LEAD / FIRST_VALUE / LAST_VALUE / NTH_VALUE): skip NULL values.
-- `orderBy` takes `{ col: { order, nulls } }` for NULLS FIRST / LAST.
+- `orderBy` takes `{ COL: { order, nulls } }` for NULLS FIRST / LAST.
 
 ```js
 // Previous month's revenue, 0 for the first month; next customer with a known city
 { $addFields: {
-    prevRev: { $window: { fn: "LAG", field: "rev", orderBy: { month: 1 }, default: 0 } },
-    nextCity: { $window: { fn: "LEAD", field: "city", orderBy: { id: 1 }, ignoreNulls: true, default: "-" } },
-    share: { $window: { fn: "RATIO_TO_REPORT", field: "rev", partitionBy: "region" } },
+    prevRev: { $window: { fn: "LAG", field: "REV", orderBy: { MONTH: 1 }, default: 0 } },
+    nextCity: { $window: { fn: "LEAD", field: "CITY", orderBy: { ID: 1 }, ignoreNulls: true, default: "-" } },
+    share: { $window: { fn: "RATIO_TO_REPORT", field: "REV", partitionBy: "REGION" } },
 } }
 ```
 
@@ -1475,7 +1475,7 @@ await series(db, { start: new Date(2026, 0, 1), end: new Date(2026, 11, 1), unit
 
 // A calendar with daily sales, zero on days without a sale
 await series(db, { start: new Date(2026, 9, 1), end: new Date(2026, 11, 31), unit: "day", as: "d" }).aggregate([
-    { $lookup: { from: "sales", pipeline: [{ $group: { _id: "$day", q: { $sum: "$qty" } } }], localField: "d", foreignField: "day", as: "s", joinType: "left", select: ["Q"] } },
+    { $lookup: { from: "SALES", pipeline: [{ $group: { _id: "$DAY", q: { $sum: "$QTY" } } }], localField: "d", foreignField: "DAY", as: "s", joinType: "left", select: ["Q"] } },
     { $project: { d: 1, sold: { $ifNull: ["$Q", 0] } } },
 ]);
 ```
@@ -1507,10 +1507,10 @@ Extra hierarchy columns: `root: "NAME"` adds `ROOT_NAME` (CONNECT_BY_ROOT, the t
 await invoices.aggregate([
     {
         $lookup: {
-            from: "receipts",
-            pipeline: [{ $group: { _id: "$customer", paid: { $sum: "$amount" } } }],
-            localField: "customer",
-            foreignField: "customer",
+            from: "RECEIPTS",
+            pipeline: [{ $group: { _id: "$CUSTOMER", paid: { $sum: "$AMOUNT" } } }],
+            localField: "CUSTOMER",
+            foreignField: "CUSTOMER",
             as: "p",
             joinType: "left",
             select: ["PAID"],
@@ -1522,7 +1522,7 @@ await invoices.aggregate([
 await invoices.aggregate([
     {
         $lateralJoin: {
-            subquery: rates.find({ ccy: "$outer.ccy", rdate: { $lte: "$outer.idate" } }).sort({ rdate: -1 }).limit(1),
+            subquery: rates.find({ CCY: "$outer.CCY", RDATE: { $lte: "$outer.IDATE" } }).sort({ RDATE: -1 }).limit(1),
             as: "r",
             outer: true,
         },
@@ -1605,14 +1605,14 @@ await payments.aggregate([
 Turn row values into column headers:
 
 ```js
-// Before: { region: "East", quarter: "Q1", amount: 100 }, { region: "East", quarter: "Q2", amount: 200 }
-// After:  { region: "East", Q1: 100, Q2: 200, Q3: ..., Q4: ... }
+// Before: { REGION: "East", QUARTER: "Q1", AMOUNT: 100 }, { REGION: "East", QUARTER: "Q2", AMOUNT: 200 }
+// After:  { REGION: "East", Q1: 100, Q2: 200, Q3: ..., Q4: ... }
 
 const pivotResult = await sales.pivot({
-    value: { $sum: "$amount" },
-    pivotOn: "quarter",
+    value: { $sum: "$AMOUNT" },
+    pivotOn: "QUARTER",
     pivotValues: ["Q1", "Q2", "Q3", "Q4"],
-    groupBy: "region",
+    groupBy: "REGION",
 });
 ```
 
@@ -1621,8 +1621,8 @@ const pivotResult = await sales.pivot({
 The reverse — turn column headers into row values:
 
 ```js
-// Before: { region: "East", Q1: 100, Q2: 200, Q3: 150, Q4: 300 }
-// After:  { region: "East", quarter: "Q1", revenue: 100 }, { region: "East", quarter: "Q2", revenue: 200 }, ...
+// Before: { REGION: "East", Q1: 100, Q2: 200, Q3: 150, Q4: 300 }
+// After:  { REGION: "East", quarter: "Q1", revenue: 100 }, { REGION: "East", quarter: "Q2", revenue: 200 }, ...
 
 const unpivotResult = await quarterly.unpivot({
     valueColumn: "revenue",
@@ -1638,8 +1638,8 @@ const unpivotResult = await quarterly.unpivot({
 await sales.aggregate([
     {
         $group: {
-            _id: { $rollup: ["region", "product"] },
-            total: { $sum: "$amount" },
+            _id: { $rollup: ["REGION", "PRODUCT"] },
+            total: { $sum: "$AMOUNT" },
         },
     },
 ]);
@@ -1649,8 +1649,8 @@ await sales.aggregate([
 await sales.aggregate([
     {
         $group: {
-            _id: { $cube: ["region", "product"] },
-            total: { $sum: "$amount" },
+            _id: { $cube: ["REGION", "PRODUCT"] },
+            total: { $sum: "$AMOUNT" },
         },
     },
 ]);
@@ -1659,8 +1659,8 @@ await sales.aggregate([
 await sales.aggregate([
     {
         $group: {
-            _id: { $groupingSets: [["region"], ["product"], []] },
-            total: { $sum: "$amount" },
+            _id: { $groupingSets: [["REGION"], ["PRODUCT"], []] },
+            total: { $sum: "$AMOUNT" },
         },
     },
 ]);
@@ -1672,39 +1672,39 @@ await sales.aggregate([
 // EXISTS — find users who have at least one order
 await users
     .find({
-        $exists: { collection: "orders", match: { userId: "$id" } },
+        $exists: { collection: "ORDERS", match: { USER_ID: "$ID" } },
     })
     .toArray();
 
 // NOT EXISTS — find users with NO orders
 await users
     .find({
-        $notExists: { collection: "orders", match: { userId: "$id" } },
+        $notExists: { collection: "ORDERS", match: { USER_ID: "$ID" } },
     })
     .toArray();
 
 // IN subquery — find users whose IDs are in the orders table
 await users
     .find({
-        id: { $inSelect: orders.find({}).project({ userId: 1 }) },
+        ID: { $inSelect: orders.find({}).project({ USER_ID: 1 }) },
     })
     .toArray();
 
 // …or a hand-written subquery: sql`…` binds every value. A plain string is refused.
 await users
-    .find({ id: { $inSelect: sql`SELECT USER_ID FROM ORDERS WHERE TOTAL > ${minTotal}` } })
+    .find({ ID: { $inSelect: sql`SELECT USER_ID FROM ORDERS WHERE TOTAL > ${minTotal}` } })
     .toArray();
 
 // Scalar subquery — add a computed column
 await users
     .find({})
     .project({
-        name: 1,
+        NAME: 1,
         orderCount: {
             $subquery: {
-                collection: "orders",
+                collection: "ORDERS",
                 fn: "count",
-                filter: { userId: "$id" },
+                filter: { USER_ID: "$ID" },
             },
         },
     })
@@ -1735,24 +1735,24 @@ The operators are `$gtAny`, `$gteAny`, `$ltAny`, `$lteAny`, `$gtAll`, `$gteAll`,
 // CASE expression
 await users
     .find({
-        tier: {
+        TIER: {
             $case: [
-                { when: { totalSpent: { $gte: 10000 } }, then: "VIP" },
-                { when: { totalSpent: { $gte: 5000 } }, then: "Gold" },
+                { when: { TOTAL_SPENT: { $gte: 10000 } }, then: "VIP" },
+                { when: { TOTAL_SPENT: { $gte: 5000 } }, then: "Gold" },
             ],
             $else: "Regular",
         },
     })
     .toArray();
 
-// COALESCE — the field equals the first non-null value ("$col" is a column, anything else a value)
+// COALESCE — the field equals the first non-null value ("$COL" is a column, anything else a value)
 await users
-    .find({ displayName: { $coalesce: ["$nickname", "$name", "Anonymous"] } })
+    .find({ DISPLAY_NAME: { $coalesce: ["$NICKNAME", "$NAME", "Anonymous"] } })
     .toArray();
 
 // NULLIF — the field equals NULLIF(column, value)
 await users
-    .find({ discount: { $nullif: ["base_discount", 0] } })
+    .find({ DISCOUNT: { $nullif: ["BASE_DISCOUNT", 0] } })
     .toArray();
 ```
 
@@ -1762,7 +1762,7 @@ await users
 const perf = createPerformance(db);
 
 // See how Oracle will execute a query (execution plan)
-const plan = await perf.explainPlan(users.find({ status: "active" }));
+const plan = await perf.explainPlan(users.find({ STATUS: "active" }));
 console.log(plan.map((r) => r.PLAN_TABLE_OUTPUT).join("\n"));
 
 // Gather fresh table statistics for the optimizer
@@ -1770,16 +1770,16 @@ await perf.analyze("orders");
 
 // Create a materialized view (pre-computed query — cached on disk)
 await perf.createMaterializedView(
-    "monthly_sales_mv",
+    "MONTHLY_SALES_MV",
     "SELECT region, SUM(amount) AS total FROM orders GROUP BY region",
     { refreshMode: "force", refreshOn: "demand" },
 );
 
 // Refresh the materialized view
-await perf.refreshMaterializedView("monthly_sales_mv", "complete");
+await perf.refreshMaterializedView("MONTHLY_SALES_MV", "complete");
 
 // Drop when no longer needed
-await perf.dropMaterializedView("monthly_sales_mv");
+await perf.dropMaterializedView("MONTHLY_SALES_MV");
 ```
 
 `createPerformance(db)` returns `MiraPerformance`. `explainPlan` returns `ExplainPlanRow[]` (`{ PLAN_TABLE_OUTPUT: string | null }`, one row per line of the plan). `explainPlan` and `createMaterializedView` take SQL text, a query, or a typed-table query as it is.
@@ -1789,13 +1789,13 @@ await perf.dropMaterializedView("monthly_sales_mv");
 ```js
 // Use .explain() to see the SQL without running it
 const sql = await users
-    .find({ status: "active", age: { $gte: 18 } })
-    .sort({ name: 1 })
-    .project({ name: 1, email: 1 })
+    .find({ STATUS: "active", AGE: { $gte: 18 } })
+    .sort({ NAME: 1 })
+    .project({ NAME: 1, EMAIL: 1 })
     .explain();
 
 console.log(sql);
-// → SELECT "name", "email" FROM "users" t0 WHERE "status" = :where_status_0 AND "age" >= :where_age_1 ORDER BY "name" ASC
+// → SELECT "NAME", "EMAIL" FROM "USERS" t0 WHERE "STATUS" = :where_STATUS_0 AND "AGE" >= :where_AGE_1 ORDER BY "NAME" ASC
 ```
 
 ---
@@ -1806,45 +1806,45 @@ console.log(sql);
 
 | Syntax                      | Meaning                          | Example                             |
 | --------------------------- | -------------------------------- | ----------------------------------- |
-| `'$amount'` (string)        | Reference a column's value       | `{ $sum: '$amount' }` → SUM(amount) |
-| `$set`, `$gte` (object key) | A MongoDB-style operator keyword | `{ $set: { name: 'Ana' } }`         |
-| `'N/A'` (plain string)      | A literal string value           | `{ $ifNull: ['$nick', 'N/A'] }`     |
-| `'$outer.col'` (string)     | Reference to the outer table     | Used in correlated subqueries       |
+| `'$AMOUNT'` (string)        | Reference a column's value       | `{ $sum: '$AMOUNT' }` → SUM(AMOUNT) |
+| `$set`, `$gte` (object key) | A MongoDB-style operator keyword | `{ $set: { NAME: 'Ana' } }`         |
+| `'N/A'` (plain string)      | A literal string value           | `{ $ifNull: ['$NICK', 'N/A'] }`     |
+| `'$outer.COL'` (string)     | Reference to the outer table     | Used in correlated subqueries       |
 
 ### Filter Operators
 
 | Operator      | SQL                | Example                                      |
 | ------------- | ------------------ | -------------------------------------------- |
-| `$eq`         | `=`                | `{ age: { $eq: 25 } }`                       |
-| `$ne`         | `<>`               | `{ status: { $ne: 'inactive' } }`            |
-| `$gt`         | `>`                | `{ age: { $gt: 18 } }`                       |
-| `$gte`        | `>=`               | `{ age: { $gte: 18 } }`                      |
-| `$lt`         | `<`                | `{ price: { $lt: 100 } }`                    |
-| `$lte`        | `<=`               | `{ price: { $lte: 100 } }`                   |
-| `$in`         | `IN (...)`         | `{ status: { $in: ['active', 'pending'] } }` |
-| `$nin`        | `NOT IN (...)`     | `{ role: { $nin: ['banned'] } }`             |
-| `$between`    | `BETWEEN`          | `{ age: { $between: [18, 65] } }`            |
-| `$notBetween` | `NOT BETWEEN`      | `{ score: { $notBetween: [0, 50] } }`        |
-| `$exists`     | `IS [NOT] NULL`    | `{ email: { $exists: true } }`               |
-| `$regex`      | `REGEXP_LIKE`      | `{ name: { $regex: '^J' } }`                 |
-| `$like`       | `LIKE`             | `{ name: { $like: 'J%' } }`                  |
+| `$eq`         | `=`                | `{ AGE: { $eq: 25 } }`                       |
+| `$ne`         | `<>`               | `{ STATUS: { $ne: 'inactive' } }`            |
+| `$gt`         | `>`                | `{ AGE: { $gt: 18 } }`                       |
+| `$gte`        | `>=`               | `{ AGE: { $gte: 18 } }`                      |
+| `$lt`         | `<`                | `{ PRICE: { $lt: 100 } }`                    |
+| `$lte`        | `<=`               | `{ PRICE: { $lte: 100 } }`                   |
+| `$in`         | `IN (...)`         | `{ STATUS: { $in: ['active', 'pending'] } }` |
+| `$nin`        | `NOT IN (...)`     | `{ ROLE: { $nin: ['banned'] } }`             |
+| `$between`    | `BETWEEN`          | `{ AGE: { $between: [18, 65] } }`            |
+| `$notBetween` | `NOT BETWEEN`      | `{ SCORE: { $notBetween: [0, 50] } }`        |
+| `$exists`     | `IS [NOT] NULL`    | `{ EMAIL: { $exists: true } }`               |
+| `$regex`      | `REGEXP_LIKE`      | `{ NAME: { $regex: '^J' } }`                 |
+| `$like`       | `LIKE`             | `{ NAME: { $like: 'J%' } }`                  |
 | `$and`        | `AND`              | `{ $and: [{...}, {...}] }`                   |
 | `$or`         | `OR`               | `{ $or: [{...}, {...}] }`                    |
 | `$nor`        | `NOT (... OR ...)` | `{ $nor: [{...}, {...}] }`                   |
-| `$not`        | `NOT (...)`        | `{ $not: { status: 'inactive' } }` or `{ age: { $not: { $gt: 65 } } }` |
-| `$gtAny` … `$lteAll` | `> ANY` / `ALL (SELECT …)` | `{ a: { $gtAll: { collection: 'B', field: 'AMT' } } }` |
+| `$not`        | `NOT (...)`        | `{ $not: { STATUS: 'inactive' } }` or `{ AGE: { $not: { $gt: 65 } } }` |
+| `$gtAny` … `$lteAll` | `> ANY` / `ALL (SELECT …)` | `{ A: { $gtAll: { collection: 'B', field: 'AMT' } } }` |
 
 ### Update Operators
 
 | Operator       | SQL                          | Example                                 |
 | -------------- | ---------------------------- | --------------------------------------- |
-| `$set`         | `SET col = val`              | `{ $set: { name: 'Ana' } }`             |
-| `$unset`       | `SET col = NULL`             | `{ $unset: { nickname: '' } }`          |
-| `$inc`         | `SET col = col + N`          | `{ $inc: { loginCount: 1 } }`           |
-| `$mul`         | `SET col = col * N`          | `{ $mul: { price: 1.1 } }`              |
-| `$min`         | `SET col = LEAST(col, N)`    | `{ $min: { lowScore: 50 } }`            |
-| `$max`         | `SET col = GREATEST(col, N)` | `{ $max: { highScore: 99 } }`           |
-| `$currentDate` | `SET col = SYSDATE`          | `{ $currentDate: { updatedAt: true } }` |
+| `$set`         | `SET col = val`              | `{ $set: { NAME: 'Ana' } }`             |
+| `$unset`       | `SET col = NULL`             | `{ $unset: { NICKNAME: '' } }`          |
+| `$inc`         | `SET col = col + N`          | `{ $inc: { LOGIN_COUNT: 1 } }`          |
+| `$mul`         | `SET col = col * N`          | `{ $mul: { PRICE: 1.1 } }`              |
+| `$min`         | `SET col = LEAST(col, N)`    | `{ $min: { LOW_SCORE: 50 } }`           |
+| `$max`         | `SET col = GREATEST(col, N)` | `{ $max: { HIGH_SCORE: 99 } }`          |
+| `$currentDate` | `SET col = SYSDATE`          | `{ $currentDate: { UPDATED_AT: true } }` |
 
 `$rename` is not supported: typed tables reject it at compile time and `parseUpdate` throws. Rename a column with `schema.alterTable(t, { renameColumn: { from, to } })`.
 
@@ -1852,41 +1852,41 @@ console.log(sql);
 
 | Operator        | SQL                                   | Example                                                     |
 | --------------- | ------------------------------------- | ----------------------------------------------------------- |
-| `$sum`          | `SUM(col)`                            | `{ total: { $sum: '$amount' } }`                            |
-| `$avg`          | `AVG(col)`                            | `{ avg: { $avg: '$price' } }`                               |
-| `$min`          | `MIN(col)`                            | `{ cheapest: { $min: '$price' } }`                          |
-| `$max`          | `MAX(col)`                            | `{ highest: { $max: '$price' } }`                           |
+| `$sum`          | `SUM(col)`                            | `{ total: { $sum: '$AMOUNT' } }`                            |
+| `$avg`          | `AVG(col)`                            | `{ avg: { $avg: '$PRICE' } }`                               |
+| `$min`          | `MIN(col)`                            | `{ cheapest: { $min: '$PRICE' } }`                          |
+| `$max`          | `MAX(col)`                            | `{ highest: { $max: '$PRICE' } }`                           |
 | `$count`        | `COUNT(*)`                            | `{ total: { $count: '*' } }`                                |
-| `$first`        | `MIN(col)` (first in group)           | `{ first: { $first: '$name' } }`                            |
-| `$last`         | `MAX(col)` (last in group)            | `{ last: { $last: '$name' } }`                              |
-| `$countDistinct` | `COUNT(DISTINCT col)`                | `{ n: { $countDistinct: '$customerId' } }`                  |
-| `$median`       | `MEDIAN(col)`                         | `{ med: { $median: '$amount' } }`                           |
-| `$stdDevPop` / `$stdDevSamp` | `STDDEV_POP` / `STDDEV_SAMP` | `{ sd: { $stdDevSamp: '$amount' } }`                        |
-| `$percentile`   | `PERCENTILE_CONT` / `PERCENTILE_DISC` | `{ p90: { $percentile: { input: '$amount', p: 0.9 } } }`    |
-| `$push`         | `JSON_ARRAYAGG` → JS array            | `{ ids: { $push: { input: '$id', orderBy: { id: 1 } } } }`  |
-| `$addToSet`     | `JSON_ARRAYAGG` → JS array, de-duplicated | `{ tags: { $addToSet: '$tag' } }`                       |
-| `$listAgg`      | `LISTAGG(col, sep) WITHIN GROUP (…)`  | `{ names: { $listAgg: { input: '$name', separator: ', ' } } }` |
-| `$concat`       | `col1 \|\| col2`                      | `{ full: { $concat: ['$first', '$last'] } }`                |
-| `$toUpper`      | `UPPER(col)`                          | `{ name: { $toUpper: '$name' } }`                           |
-| `$toLower`      | `LOWER(col)`                          | `{ name: { $toLower: '$name' } }`                           |
-| `$substr`       | `SUBSTR(col, start, len)`             | `{ code: { $substr: ['$name', 1, 3] } }`                    |
+| `$first`        | `MIN(col)` (first in group)           | `{ first: { $first: '$NAME' } }`                            |
+| `$last`         | `MAX(col)` (last in group)            | `{ last: { $last: '$NAME' } }`                              |
+| `$countDistinct` | `COUNT(DISTINCT col)`                | `{ n: { $countDistinct: '$CUSTOMER_ID' } }`                 |
+| `$median`       | `MEDIAN(col)`                         | `{ med: { $median: '$AMOUNT' } }`                           |
+| `$stdDevPop` / `$stdDevSamp` | `STDDEV_POP` / `STDDEV_SAMP` | `{ sd: { $stdDevSamp: '$AMOUNT' } }`                        |
+| `$percentile`   | `PERCENTILE_CONT` / `PERCENTILE_DISC` | `{ p90: { $percentile: { input: '$AMOUNT', p: 0.9 } } }`    |
+| `$push`         | `JSON_ARRAYAGG` → JS array            | `{ ids: { $push: { input: '$ID', orderBy: { ID: 1 } } } }`  |
+| `$addToSet`     | `JSON_ARRAYAGG` → JS array, de-duplicated | `{ tags: { $addToSet: '$TAG' } }`                       |
+| `$listAgg`      | `LISTAGG(col, sep) WITHIN GROUP (…)`  | `{ names: { $listAgg: { input: '$NAME', separator: ', ' } } }` |
+| `$concat`       | `col1 \|\| col2`                      | `{ full: { $concat: ['$FIRST', '$LAST'] } }`                |
+| `$toUpper`      | `UPPER(col)`                          | `{ name: { $toUpper: '$NAME' } }`                           |
+| `$toLower`      | `LOWER(col)`                          | `{ name: { $toLower: '$NAME' } }`                           |
+| `$substr`       | `SUBSTR(col, start, len)`             | `{ code: { $substr: ['$NAME', 1, 3] } }`                    |
 | `$cond`         | `CASE WHEN ... THEN ... ELSE ... END` | `{ tier: { $cond: { if: ..., then: ..., else: ... } } }`    |
-| `$ifNull`       | `COALESCE(col, fallback)`             | `{ name: { $ifNull: ['$nickname', 'N/A'] } }`               |
-| `$dateToString` | `TO_CHAR(col, format)`                | `{ d: { $dateToString: { format: '...', date: '$col' } } }` |
-| `$max` / `$min` with a list | `GREATEST(...)` / `LEAST(...)` (values in the row) | `{ hi: { $max: ['$a', '$b', 0] } }` |
-| `$abs` `$ceil` `$floor` | `ABS` / `CEIL` / `FLOOR` | `{ whole: { $floor: '$qty' } }` |
-| `$round` / `$trunc` | `ROUND(x[, places])` / `TRUNC(x[, places])` | `{ r: { $round: ['$amount', 2] } }` |
-| `$mod` | `MOD(a, b)` | `{ m: { $mod: ['$n', 7] } }` |
+| `$ifNull`       | `COALESCE(col, fallback)`             | `{ name: { $ifNull: ['$NICKNAME', 'N/A'] } }`               |
+| `$dateToString` | `TO_CHAR(col, format)`                | `{ d: { $dateToString: { format: '...', date: '$COL' } } }` |
+| `$max` / `$min` with a list | `GREATEST(...)` / `LEAST(...)` (values in the row) | `{ hi: { $max: ['$A', '$B', 0] } }` |
+| `$abs` `$ceil` `$floor` | `ABS` / `CEIL` / `FLOOR` | `{ whole: { $floor: '$QTY' } }` |
+| `$round` / `$trunc` | `ROUND(x[, places])` / `TRUNC(x[, places])` | `{ r: { $round: ['$AMOUNT', 2] } }` |
+| `$mod` | `MOD(a, b)` | `{ m: { $mod: ['$N', 7] } }` |
 | `$switch` | `CASE WHEN … WHEN … ELSE … END` | `{ g: { $switch: { branches: [{ case: …, then: 'A' }], default: 'C' } } }` |
 | `$literal` | a bound value, never a column | `{ k: { $literal: '$not-a-column' } }` |
-| `$dateDiff` | calendar boundaries between two dates (`day` `week` `month` `quarter` `year`) | `{ late: { $dateDiff: { startDate: '$due', endDate: asOf, unit: 'day' } } }` |
-| `$dateAdd` | `+ n` days / weeks, `ADD_MONTHS`, `NUMTODSINTERVAL` (`second` … `year`) | `{ due: { $dateAdd: { startDate: '$inv', unit: 'day', amount: 30 } } }` |
-| `$dateTrunc` | `TRUNC(date, 'MM')` (`year` `quarter` `month` `week` `day` `hour` `minute`) | `{ m: { $dateTrunc: { date: '$at', unit: 'month' } } }` |
-| `$lastDayOfMonth` `$year` `$month` `$dayOfMonth` | `LAST_DAY`, `EXTRACT(...)` | `{ y: { $year: '$at' } }` |
+| `$dateDiff` | calendar boundaries between two dates (`day` `week` `month` `quarter` `year`) | `{ late: { $dateDiff: { startDate: '$DUE', endDate: asOf, unit: 'day' } } }` |
+| `$dateAdd` | `+ n` days / weeks, `ADD_MONTHS`, `NUMTODSINTERVAL` (`second` … `year`) | `{ due: { $dateAdd: { startDate: '$INV', unit: 'day', amount: 30 } } }` |
+| `$dateTrunc` | `TRUNC(date, 'MM')` (`year` `quarter` `month` `week` `day` `hour` `minute`) | `{ m: { $dateTrunc: { date: '$AT', unit: 'month' } } }` |
+| `$lastDayOfMonth` `$year` `$month` `$dayOfMonth` | `LAST_DAY`, `EXTRACT(...)` | `{ y: { $year: '$AT' } }` |
 
-**Nesting.** Any argument can itself be an expression, a column (`'$col'`) or a literal (always bound), and aggregates accept expressions: `{ $sum: { $mul: ['$qty', '$price'] } }`, `{ $round: [{ $divide: ['$a', '$b'] }, 2] }`.
+**Nesting.** Any argument can itself be an expression, a column (`'$COL'`) or a literal (always bound), and aggregates accept expressions: `{ $sum: { $mul: ['$QTY', '$PRICE'] } }`, `{ $round: [{ $divide: ['$A', '$B'] }, 2] }`.
 
-**Conditions** in `$cond` and `$switch` can compare two operands, either side a column, expression or literal: `{ $gt: ['$score', '$age'] }`, combined with `$and` / `$or` / `$not`. `{ $eq: ['$x', null] }` is `IS NULL`. The older filter form `{ score: { $gte: 90 } }` still works, with one column and one operator per condition (`$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`). An unknown operator, or a condition with several columns or operators, throws a `TypeError`: before 3.2 the extras were dropped and an unknown operator became `=`. Combine several with `{ $and: [ … ] }`. `true` means "always"; any other value that is not a condition (`"$flag"`, `false`, `{}`, a missing `if`), or an operator with no column (`{ $gt: 5 }`), throws a `TypeError`. `{ col: someDate }` compares the column with the date.
+**Conditions** in `$cond` and `$switch` can compare two operands, either side a column, expression or literal: `{ $gt: ['$SCORE', '$AGE'] }`, combined with `$and` / `$or` / `$not`. `{ $eq: ['$X', null] }` is `IS NULL`. The older filter form `{ SCORE: { $gte: 90 } }` still works, with one column and one operator per condition (`$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`). An unknown operator, or a condition with several columns or operators, throws a `TypeError`: before 3.2 the extras were dropped and an unknown operator became `=`. Combine several with `{ $and: [ … ] }`. `true` means "always"; any other value that is not a condition (`"$FLAG"`, `false`, `{}`, a missing `if`), or an operator with no column (`{ $gt: 5 }`), throws a `TypeError`. `{ COL: someDate }` compares the column with the date.
 
 **Subtotal flags.** `_id: { $rollup: [...], grouping: true }` (also `$cube` / `$groupingSets`) adds `GROUPING_<col>`, which is 1 on subtotal rows, so a subtotal can be told from a group whose key is NULL.
 
@@ -1895,24 +1895,24 @@ console.log(sql);
 ```js
 // FIND: "Active users over 18, sorted by name, page 2 (10 per page)"
 await users
-    .find({ status: "active", age: { $gt: 18 } })
-    .sort({ name: 1 })
+    .find({ STATUS: "active", AGE: { $gt: 18 } })
+    .sort({ NAME: 1 })
     .skip(10)
     .limit(10)
     .toArray();
 
 // UPDATE: "Increment login count and mark last login for user 5"
 await users.updateOne(
-    { id: 5 },
+    { ID: 5 },
     {
-        $inc: { loginCount: 1 },
-        $currentDate: { lastLogin: true },
+        $inc: { LOGIN_COUNT: 1 },
+        $currentDate: { LAST_LOGIN: true },
     },
 );
 
 // AGGREGATE: "Total sales per region, only regions over 10000"
 await sales.aggregate([
-    { $group: { _id: "$region", total: { $sum: "$amount" } } },
+    { $group: { _id: "$REGION", total: { $sum: "$AMOUNT" } } },
     { $having: { total: { $gt: 10000 } } },
     { $sort: { total: -1 } },
 ]);
@@ -1921,14 +1921,14 @@ await sales.aggregate([
 await orders.aggregate([
     {
         $lookup: {
-            from: "customers",
-            localField: "customerId",
-            foreignField: "id",
+            from: "CUSTOMERS",
+            localField: "CUSTOMER_ID",
+            foreignField: "ID",
             as: "cust",
             joinType: "left",
         },
     },
-    { $project: { orderId: 1, amount: 1, "cust.name": 1 } },
+    { $project: { ORDER_ID: 1, AMOUNT: 1, NAME: 1 } },
 ]);
 
 // WINDOW: "Rank employees by salary within each department"
@@ -1938,8 +1938,8 @@ await employees.aggregate([
             rank: {
                 $window: {
                     fn: "RANK",
-                    partitionBy: "deptId",
-                    orderBy: { salary: -1 },
+                    partitionBy: "DEPT_ID",
+                    orderBy: { SALARY: -1 },
                 },
             },
         },
@@ -1948,9 +1948,9 @@ await employees.aggregate([
 
 // MERGE/UPSERT: "Insert or update employee"
 await employees.merge(
-    { id: 10, name: "Ana", salary: 60000 },
-    { localField: "id", foreignField: "id" },
-    { whenMatched: { $set: { salary: 60000 } }, whenNotMatched: "insert" },
+    { ID: 10, NAME: "Ana", SALARY: 60000 },
+    { localField: "ID", foreignField: "ID" },
+    { whenMatched: { $set: { SALARY: 60000 } }, whenNotMatched: "insert" },
 );
 ```
 
