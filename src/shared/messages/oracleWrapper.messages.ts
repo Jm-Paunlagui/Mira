@@ -119,7 +119,7 @@ const oracleMongoWrapperMessages = {
   MERGE_BINDS_KEY_COLLISION: (key: unknown) =>
     `Bind key collision: "${key}" exists in both bind objects.`,
   FILTER_UNSUPPORTED_OPERATOR: (op: unknown) =>
-    `[filterParser] Unsupported operator: ${op}`,
+    `[filterParser] Unsupported operator: ${JSON.stringify(String(op).slice(0, 64))}`,
   UPDATE_EMPTY: "[updateParser] Update object must not be empty.",
   UPDATE_RENAME_NOT_SUPPORTED:
     "[updateParser] $rename is not supported. Use ALTER TABLE to rename columns.",
@@ -162,6 +162,22 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] Unsupported stage: ${String(stage)}.`,
   CTE_SET_UNKNOWN_COLUMN: (col: unknown, table: unknown) =>
     `[withRecursiveCTE] set.${String(col)}: ${String(table)} has no such column (set can only compute the anchor table's columns).`,
+  CTE_ANCHOR_INCLUDE: (t: unknown) =>
+    `[withRecursiveCTE] The anchor query on ${String(t).slice(0, 40)} uses include(): its JSON column has no value on the recursive levels. Remove include() from the anchor and fetch the relation for the returned rows with a second query.`,
+  CTE_ANCHOR_COMPUTED: (key: unknown) =>
+    `[withRecursiveCTE] anchor project().${JSON.stringify(String(key).slice(0, 40))}: a recursive CTE can only carry table columns (value 1); a computed column has no value on the recursive levels. Compute it with .aggregate() on the result.`,
+  CTE_PROJECT_UNKNOWN_COLUMN: (col: unknown, t: unknown) =>
+    `[withRecursiveCTE] anchor project().${JSON.stringify(String(col).slice(0, 40))}: ${String(t).slice(0, 40)} has no such column (names are matched exactly as USER_TAB_COLUMNS stores them, usually upper case).`,
+  CTE_ANCHOR_NOTHING_CARRIED: (t: unknown) =>
+    `[withRecursiveCTE] The anchor's projection leaves no table column to carry: its exclusion removes every column of ${JSON.stringify(String(t).slice(0, 40))}. Keep at least one column (drop it from the exclusion, or project the columns you want with value 1).`,
+  CTE_JOIN_NOT_PROJECTED: (col: unknown, cols: string[]) =>
+    `[withRecursiveCTE] joinOn uses the parent's ${JSON.stringify(String(col).slice(0, 40))}, which is not among the anchor's projected columns (${cols.join(", ")}). Add it to project().`,
+  CTE_SET_NOT_PROJECTED: (col: unknown) =>
+    `[withRecursiveCTE] set.${JSON.stringify(String(col).slice(0, 40))}: the anchor's project() leaves this column out. Add it to project().`,
+  CTE_PRIOR_NOT_PROJECTED: (col: unknown, cols: string[]) =>
+    `[withRecursiveCTE] $prior.${JSON.stringify(String(col).slice(0, 40))}: the parent row carries only the anchor's columns (${cols.join(", ")}) and LVL. Add it to project() (or drop it from the exclusion).`,
+  CTE_SORT_NOT_PROJECTED: (col: unknown, cols: string[]) =>
+    `[withRecursiveCTE] sort ${JSON.stringify(String(col).slice(0, 40))}: the CTE carries only the anchor's columns (${cols.join(", ")}) and LVL. Add it to project() (or drop it from the exclusion).`,
   CTE_FREE_NEEDS_WHILE: "[withRecursiveCTE] an empty joinOn recurses on every row at each level: give a while condition so it stops.",
   SERIES_INVALID: (why: unknown) => `[series] ${String(why)}.`,
   PIPELINE_NESTED_WRITE: "[aggregatePipeline] $merge / $out cannot be used inside a $facet or $lookup pipeline.",
@@ -180,6 +196,10 @@ const oracleMongoWrapperMessages = {
     `[filterParser] $inSelect takes a query (collection.find(…).project(…)), a sql\`…\` statement or an array of values, not ${/^[aeiou]/.test(got) ? "an" : "a"} ${got}. A plain SQL string is no longer run: write it as sql\`SELECT … WHERE X = \${value}\`.`,
   FIELD_NOT_OPERAND_INVALID: (field: unknown, got: string) =>
     `[filterParser] $not on ${JSON.stringify(String(field).slice(0, 128))} takes an object of operators ({ $gt: 1 }, { $in: [...] }, { $regex: "..." }), not ${got}. For "not equal to a value" use $ne. A row whose column is NULL never matches $not (SQL NOT): add { COL: null } in an $or to include it.`,
+  SUBQUERY_BARE_CONDITION: (field: unknown) =>
+    `[filterParser] ${JSON.stringify(String(field).slice(0, 128))}: a $subquery is a value, not a condition: compare it, e.g. { A: { $gt: { $subquery: … } } }`,
+  OPTIONS_WITHOUT_REGEX: (field: unknown) =>
+    `[filterParser] ${JSON.stringify(String(field).slice(0, 128))}: $options sets the flags of a sibling $regex and was given without one. Write { A: { $regex: "…", $options: "i" } }.`,
   FIELD_NOT_IN_NOT_LIST: (field: unknown, op: string, got: string) =>
     `[filterParser] $not on ${JSON.stringify(String(field).slice(0, 128))}: ${op} takes a list of values, not ${got}. Under $not a non-list would match every row, so it is refused.`,
   UNTRUSTED_FILTER: (path: string, why: string) =>
@@ -252,6 +272,12 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] Unsupported condition operator "${String(op).slice(0, 40)}". Use $gt, $gte, $lt, $lte, $eq or $ne, as { COL: { $gt: value } } or { $gt: ["$COL", value] }, combined with $and / $or / $not.`,
   PIPELINE_COND_SEVERAL:
     "[aggregatePipeline] A condition written as { COL: { $op: value } } holds one column and one operator. Combine several with { $and: [ … ] }.",
+  PIPELINE_COND_INVALID: (got: unknown) =>
+    `[aggregatePipeline] A condition ($cond.if, a $switch case, a $matchRecognize define, a recursive while) is { COL: { $op: value } }, { COL: value }, { $op: ["$COL", value] }, $and / $or / $not of those, or true for "always"; got ${describeBindValue(got)}. Before, this was read as 1=1 (always true) or failed with an engine error.`,
+  PIPELINE_COND_NO_COLUMN: (op: unknown) =>
+    `[aggregatePipeline] The condition { ${String(op).slice(0, 40)}: … } names no column (it was read as a column named "${String(op).slice(1, 40)}"). Write { COL: { ${String(op).slice(0, 40)}: value } } or { ${String(op).slice(0, 40)}: ["$COL", value] }; $and / $or take a non-empty list of conditions.`,
+  PIPELINE_HAVING_VALUE_INVALID: (where: unknown, got: unknown, col?: unknown) =>
+    `[aggregatePipeline] ${String(where).slice(0, 48)}${col === undefined ? "" : `.${JSON.stringify(String(col).slice(0, 40))}`} takes an object of operators ($gt, $gte, $lt, $lte, $eq or $ne), e.g. { $having: { TOTAL: { $gte: 10 } } }; got ${describeBindValue(got)}. Before, it was ignored and every group was returned.`,
   PIPELINE_UNWIND_UNSUPPORTED:
     "[aggregatePipeline] $unwind is not supported: Oracle rows hold no arrays to unwind, and it used to pass the rows through unchanged. For one row per element of a JSON array column use { $jsonTable: { column, path, columns } }.",
   PIPELINE_REPLACE_ROOT_INVALID: (newRoot: unknown) =>
@@ -272,6 +298,8 @@ const oracleMongoWrapperMessages = {
     `[aggregatePipeline] $lookup joinType "self" joins ${String(from).slice(0, 40)} to itself and ignores the rows so far, so it must be the first stage of an aggregate on ${String(from).slice(0, 40)}. Later in a pipeline (or from another collection) use joinType "inner" or "left" with as and select; its ON is <rows>.localField = <as>.foreignField.`,
   JOIN_SELECT_UNSUPPORTED: (type: unknown) =>
     `[buildJoinSQL] joinType "${String(type)}" does not apply select (it returns every column of the joined table). Leave select out and pick columns with a $project after the $lookup.`,
+  NULL_ORDERING: (op: unknown, field: unknown) =>
+    `[null comparison] ${String(op).slice(0, 40)} on ${JSON.stringify(String(field).slice(0, 64))} compares with null: an ordering comparison with NULL is never true in SQL. Test for null with $eq: null / $ne: null (IS NULL / IS NOT NULL) or $exists, and compare with a non-null value.`,
   CONNECT_BY_NO_PRIOR:
     '[connectBy] connectBy needs at least one "$PRIOR parentColumn" value, e.g. { MANAGER_ID: "$PRIOR ID" } (child column → "$PRIOR parent column"). Without PRIOR, Oracle compares two columns of the same row and returns only the start rows, with no error.',
 };

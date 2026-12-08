@@ -40,12 +40,12 @@
  *   │ $exists     │ IS NOT NULL / IS NULL                            │
  *   │ $not        │ NOT (<field ops>) — { A: { $not: { $gt: 1 } } }  │
  *   │ $regex      │ Pattern match — REGEXP_LIKE("field", :pattern[, :opts]) │
- *   │ $options    │ Regex flags sibling (e.g. 'i' for case-insensitive)     │
+ *   │ $options    │ Regex flags; needs a sibling $regex (TypeError alone)   │
  *   │ $like       │ SQL LIKE — WHERE "field" LIKE :pattern           │
  *   │ $case       │ CASE WHEN ... THEN ... END                       │
  *   │ $coalesce   │ COALESCE(col1, col2, ...)                        │
  *   │ $nullif     │ NULLIF(col, value)                               │
- *   │ $subquery   │ Correlated subquery comparison                   │
+ *   │ $subquery   │ Comparison operand only: { $gt: { $subquery } }  │
  *   │ $inSelect   │ WHERE "field" IN (SELECT ...)                    │
  *   │ $gtAny, etc │ > ANY/ALL (SELECT …) of { collection, field }    │
  *   │ $and / $or  │ Logical AND / OR                                 │
@@ -282,6 +282,13 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
   // Operator object: { field: { $gt: 5, $lt: 10 } }
   const conditions: string[] = [];
 
+  // $options only qualifies a sibling $regex. Alone it used to vanish: an empty
+  // WHERE, a dangling OR, or flags silently dropped beside $like / $gt / $not.
+  // The flags value is never echoed.
+  if (Object.hasOwn(expr, "$options") && expr.$options !== undefined && !Object.hasOwn(expr, "$regex")) {
+    throw new TypeError(MSG.OPTIONS_WITHOUT_REGEX(field));
+  }
+
   // An operand's shape depends on its operator (Mongo-style DSL), so it stays
   // loosely typed here; each branch below checks what it needs.
   for (const [op, val] of Object.entries(expr as Record<string, any>)) {
@@ -307,6 +314,9 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
       } else if ((val === null || val === undefined) && (op === "$eq" || op === "$ne")) {
         // A bound NULL never compares equal (or unequal) to anything: use IS [NOT] NULL.
         conditions.push(`${qField} ${op === "$eq" ? "IS NULL" : "IS NOT NULL"}`);
+      } else if (val === null) {
+        // An ordering comparison with NULL ("A" > NULL) is never true: refuse it.
+        throw new TypeError(MSG.NULL_ORDERING(op, field));
       } else if (val && typeof val === "object" && !Array.isArray(val) && !(val instanceof Date) && "$now" in val) {
         conditions.push(`${qField} ${COMPARISON_OPS[op]} ${_nowExpr(field, val.$now, binds, counter)}`);
       } else {
@@ -365,12 +375,15 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
         );
       }
     } else if (op === "$between") {
+      // A null bound makes the range test "A" >= NULL / "A" <= NULL: never true. Refuse it.
+      if (Array.isArray(val) && (val[0] === null || val[1] === null)) throw new TypeError(MSG.NULL_ORDERING(op, field));
       const bmin = counter.next(`where_${field}_min`);
       const bmax = counter.next(`where_${field}_max`);
       binds[bmin] = val[0];
       binds[bmax] = val[1];
       conditions.push(`${qField} BETWEEN :${bmin} AND :${bmax}`);
     } else if (op === "$notBetween") {
+      if (Array.isArray(val) && (val[0] === null || val[1] === null)) throw new TypeError(MSG.NULL_ORDERING(op, field));
       const bmin = counter.next(`where_${field}_min`);
       const bmax = counter.next(`where_${field}_max`);
       binds[bmin] = val[0];
@@ -452,10 +465,11 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
       binds[bname] = val[1];
       conditions.push(`${qField} = NULLIF(${left}, :${bname})`);
     } else if (op === "$subquery") {
-      // Correlated subquery for WHERE comparisons
-      conditions.push(
-        _buildCorrelatedSubquery(field, val, binds, outerAlias, counter),
-      );
+      // M-07: a bare { A: { $subquery } } put the subquery itself in WHERE. 19c
+      // refuses it (ORA-00936; SELECT * → ORA-00913), but 23ai reads a scalar one
+      // as a BOOLEAN and returns rows without ever comparing A. A $subquery is a
+      // value: it must be the operand of a comparison ({ A: { $gt: { $subquery } } }).
+      throw new TypeError(MSG.SUBQUERY_BARE_CONDITION(field));
     } else if (op === "$inSelect") {
       // val can be a QueryBuilder, a resolved Array, or raw SQL string
       if (Array.isArray(val)) {
@@ -585,7 +599,7 @@ function _fieldNot(field: string, val: unknown, binds: Record<string, unknown>, 
     }
   }
   const inner = _parseFieldExpr(field, val, binds, outerAlias, counter);
-  if (!inner) throw new TypeError(MSG.FIELD_NOT_OPERAND_INVALID(field, "an object with no condition ($options or $else alone)"));
+  if (!inner) throw new TypeError(MSG.FIELD_NOT_OPERAND_INVALID(field, "an object with no condition ($else alone)"));
   return `NOT (${inner})`;
 }
 

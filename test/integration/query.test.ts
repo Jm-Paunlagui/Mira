@@ -3,7 +3,7 @@
  * against the live MIRA schema.
  */
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { OracleCollection, QueryBuilder, Transaction, withCTE, withRecursiveCTE } from "../../src";
+import { OracleCollection, QueryBuilder, Transaction, onQuery, withCTE, withRecursiveCTE } from "../../src";
 import { db, coll, createUsers, createOrders, createEmployees, dropIfExists, rawExec, sleep, USERS } from "../helpers/db";
 
 const U = "MIRA_IQ_USERS";
@@ -154,6 +154,81 @@ describe("integration: CTEs and set operations", () => {
       .sort({ LVL: 1, NAME: 1 })
       .toArray()) as { NAME: string; LVL: number }[];
     expect(rows.map((r) => [r.NAME, r.LVL])).toEqual([["CEO", 1], ["CFO", 2], ["CTO", 2], ["Acct", 3], ["Dev1", 3], ["Dev2", 3]]);
+  });
+
+  it("M-23: a projected anchor walks the org chart (was ORA-01789)", async () => {
+    const rows = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project({ ID: 1, NAME: 1, MANAGER_ID: 1 }), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
+      .sort({ LVL: 1, NAME: 1 })
+      .toArray<Record<string, unknown>>();
+    expect(rows.map((r) => [r.NAME, Number(r.LVL)])).toEqual([["CEO", 1], ["CFO", 2], ["CTO", 2], ["Acct", 3], ["Dev1", 3], ["Dev2", 3]]);
+    expect(Object.keys(rows[0]).sort()).toEqual(["ID", "LVL", "MANAGER_ID", "NAME"]);
+    const lvl3 = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project({ ID: 1, MANAGER_ID: 1, SALARY: 1 }), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
+      .aggregate([{ $match: { LVL: 3 } }, { $sort: { ID: 1 } }]);
+    expect(lvl3.map((r) => [Number(r.ID), Number(r.SALARY)])).toEqual([[4, 120], [5, 130], [6, 100]]);
+    expect(Object.keys(lvl3[0]).sort()).toEqual(["ID", "LVL", "MANAGER_ID", "SALARY"]);
+  });
+
+  it("an exclusion project() on the anchor drops the column, as plain find() does", async () => {
+    const rows = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project({ SALARY: 0 }), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
+      .sort({ LVL: 1, NAME: 1 })
+      .toArray<Record<string, unknown>>();
+    expect(rows.map((r) => [r.NAME, Number(r.LVL)])).toEqual([["CEO", 1], ["CFO", 2], ["CTO", 2], ["Acct", 3], ["Dev1", 3], ["Dev2", 3]]);
+    expect(Object.keys(rows[0])).not.toContain("SALARY");
+    // Same column set as plain find() with the same projection, plus LVL.
+    for (const p of [{ SALARY: 0 }, { ID: 1, SALARY: 0 }, { ID: true }, {}]) {
+      const plain = await emp.find({ MANAGER_ID: null }).project(p as never).toArray<Record<string, unknown>>();
+      const cte = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project(p as never), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
+        .toArray<Record<string, unknown>>();
+      expect({ p, keys: Object.keys(cte[0]).sort() }).toEqual({ p, keys: [...Object.keys(plain[0]), "LVL"].sort() });
+    }
+  });
+
+  it("a projected anchor refuses $prior / sort on a column it does not carry before the CTE is sent (was ORA-00904)", async () => {
+    const anchor = () => emp.find({ MANAGER_ID: null }).project({ ID: 1, NAME: 1, MANAGER_ID: 1 });
+    const runs = [
+      () => withRecursiveCTE(db, "ORG", { anchor: anchor(), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" }, while: { $lt: ["$prior.SALARY", 1000] } } }).toArray(),
+      () => withRecursiveCTE(db, "ORG", { anchor: anchor(), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" }, set: { NAME: "$prior.DEPT" } } }).toArray(),
+      () => withRecursiveCTE(db, "ORG", { anchor: anchor(), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } }).sort({ SALARY: -1 }).toArray(),
+    ];
+    const sent: string[] = [];
+    const stop = onQuery((e) => sent.push(e.sql));
+    try {
+      for (const run of runs) await expect(run()).rejects.toThrow(TypeError);
+    } finally {
+      stop();
+    }
+    // The USER_TAB_COLUMNS lookup that toArray() makes first is allowed; the CTE itself must never reach Oracle.
+    expect(sent.filter((s) => !/USER_TAB_COLUMNS/.test(s))).toEqual([]);
+  });
+
+  // Plain find() with every column excluded returns one empty object per row (SELECT * then
+  // every key deleted). The recursive CTE has nothing to carry but LVL: before, a free recursion
+  // sent `SELECT , 1 AS "LVL" FROM …` to Oracle and a joinOn recursion reported an empty "()"
+  // column list. Both are now refused before the CTE is sent, naming the real cause.
+  it("an anchor exclusion of every MIRA_IQ_EMP column is refused before the CTE is sent", async () => {
+    const all = { ID: 0, NAME: 0, MANAGER_ID: 0, DEPT: 0, SALARY: 0 };
+    const runs: Array<[string, () => Promise<unknown>]> = [
+      ["free, while $prior.LVL", () => withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project(all as never), recursive: { collection: E, joinOn: {}, while: { $lt: ["$prior.LVL", 3] } } }).toArray()],
+      ["joinOn", () => withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project(all as never), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } }).toArray()],
+    ];
+    const sent: string[] = [];
+    const stop = onQuery((e) => sent.push(e.sql));
+    const got: Array<{ label: string; isTypeError: boolean; message: string }> = [];
+    try {
+      for (const [label, run] of runs) {
+        try {
+          await run();
+          got.push({ label, isTypeError: false, message: "resolved" });
+        } catch (e) {
+          got.push({ label, isTypeError: e instanceof TypeError, message: String((e as Error).message) });
+        }
+      }
+    } finally {
+      stop();
+    }
+    // The diff would show an Oracle error or the empty-list TypeError (the behaviour before the fix).
+    expect(got).toEqual(runs.map(([label]) => ({ label, isTypeError: true, message: expect.stringMatching(/projection leaves no table column to carry/) })));
+    expect(sent.filter((s) => !/USER_TAB_COLUMNS/.test(s))).toEqual([]);
   });
 
   it("UNION / UNION ALL / INTERSECT / MINUS give set-correct results", async () => {
@@ -381,5 +456,26 @@ describe("integration: fixed defects, proven live", () => {
     const proj = await w.find({ ID: 1 }).project({ "A-B": 1, CNT: { $subquery: { collection: W, fn: "count", filter: { "X Y": "c" } } } }).toArray();
     expect(proj[0]).toMatchObject({ "A-B": 11, CNT: 2 });
     await dropIfExists(W);
+  });
+});
+
+describe("integration: ordering comparison with null in a filter (W8)", () => {
+  /** The refusal W8 asks for: names the operator (not a longer one) and the quoted field, and says null. */
+  const nullOrder = (op: string, col: string) =>
+    new RegExp(`^(?=[\\s\\S]*${op.replace("$", "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+
+  it('W8d: countDocuments({ AGE: { $gt | $gte | $lt | $lte: null } }) and find() are refused (Oracle counted 0: "AGE" > NULL is never true)', async () => {
+    // Today: every count is 0, no error.
+    for (const op of ["$gt", "$gte", "$lt", "$lte"]) {
+      await expect((async () => users.countDocuments({ AGE: { [op]: null } }))()).rejects.toThrow(nullOrder(op, "AGE"));
+      await expect((async () => users.find({ AGE: { $not: { [op]: null } } }).toArray())()).rejects.toThrow(nullOrder(op, "AGE"));
+    }
+  });
+
+  it("W8e: countDocuments({ AGE: { $between: [null, 40] } }) is refused (Oracle counted 0: AGE >= NULL is never true)", async () => {
+    // Today: 0 with no error, though 7 users are 40 or younger. $notBetween [null, 40] counts 3
+    // (AGE > 40 only: NOT (AGE >= NULL AND AGE <= 40) is unknown for every other row).
+    await expect((async () => users.countDocuments({ AGE: { $between: [null, 40] } }))()).rejects.toThrow(nullOrder("$between", "AGE"));
+    await expect((async () => users.countDocuments({ AGE: { $notBetween: [null, 40] } }))()).rejects.toThrow(nullOrder("$notBetween", "AGE"));
   });
 });

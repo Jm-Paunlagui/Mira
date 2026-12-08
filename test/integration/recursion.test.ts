@@ -5,11 +5,12 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { series, withRecursiveCTE } from "../../src";
-import { coll, db, dropIfExists, schema } from "../helpers/db";
+import { coll, db, dropIfExists, rawExec, schema } from "../helpers/db";
 
 const B = "MIRA_RC_BOM";
 const L = "MIRA_RC_LOAN";
 const S = "MIRA_RC_SALES";
+const P = "MIRA_RC_PROTO";
 const BOM = [
   ["CAKE", "BATTER", 1], ["CAKE", "ICING", 0.5], ["BATTER", "FLOUR", 0.4], ["BATTER", "EGG", 2], ["BATTER", "SUGAR", 0.1], ["ICING", "SUGAR", 0.3], ["ICING", "BUTTER", 0.2],
   ["PIE", "CRUST", 1], ["CRUST", "FLOUR", 0.3], ["CRUST", "BUTTER", 0.15], ["PIE", "APPLE", 3],
@@ -22,15 +23,19 @@ const explode = (item: string, mult: number, acc: Map<string, number>) => {
 const r6 = (x: unknown) => Math.round(Number(x) * 1e6) / 1e6;
 
 beforeAll(async () => {
-  await dropIfExists(B, L, S);
+  await dropIfExists(B, L, S, P);
   await schema.createTable(B, { PARENT: { type: "VARCHAR2(10)" }, CHILD: { type: "VARCHAR2(10)" }, QTY: { type: "NUMBER" } });
   await coll(B).insertMany(BOM, { returning: [] });
   await schema.createTable(L, { N: { type: "NUMBER" }, BAL: { type: "NUMBER" }, INTEREST: { type: "NUMBER" } });
   await coll(L).insertOne({ N: 0, BAL: 1000, INTEREST: 0 }, { returning: ["N"] });
   await schema.createTable(S, { SKU: { type: "VARCHAR2(5)" }, D: { type: "DATE" }, QTY: { type: "NUMBER" } });
   await coll(S).insertMany([{ SKU: "A", D: new Date(2026, 9, 2), QTY: 3 }, { SKU: "A", D: new Date(2026, 9, 2), QTY: 1 }, { SKU: "A", D: new Date(2026, 9, 5), QTY: 2 }], { returning: [] });
+    // Raw SQL on purpose: the proof must not depend on how insertOne handles a "constructor" key.
+    await rawExec('CREATE TABLE MIRA_RC_PROTO (ID NUMBER, PARENT_ID NUMBER, "constructor" VARCHAR2(10))');
+    await rawExec(`INSERT INTO MIRA_RC_PROTO (ID, PARENT_ID, "constructor") VALUES (1, NULL, 'root')`);
+    await rawExec(`INSERT INTO MIRA_RC_PROTO (ID, PARENT_ID, "constructor") VALUES (2, 1, 'kid')`);
 });
-afterAll(() => dropIfExists(B, L, S));
+  afterAll(() => dropIfExists(B, L, S, P));
 
 describe("integration: series() row generator", () => {
   it("numbers, days, weeks and months, inclusive of both ends", async () => {
@@ -104,5 +109,32 @@ describe("integration: withRecursiveCTE set / while / aggregate", () => {
 
   it("refuses set on a column the table does not have", async () => {
     await expect(withRecursiveCTE(db, "X", { anchor: coll(B).find({}), recursive: { collection: B, joinOn: { PARENT: "$X.CHILD" }, set: { NOPE: 1 } } }).toArray()).rejects.toThrow(/NOPE/);
+  });
+});
+
+describe("integration: withRecursiveCTE projected anchor / prototype-named columns", () => {
+  it("M-23: a projected free recursion carries only its columns", async () => {
+    const rows = await withRecursiveCTE(db, "G", {
+      anchor: coll(L).find({}).project({ N: 1, BAL: 1 }),
+      recursive: { collection: L, joinOn: {}, set: { N: { $add: ["$prior.N", 1] }, BAL: { $round: [{ $mul: ["$prior.BAL", 1.1] }, 2] } }, while: { $lt: ["$prior.N", 3] } },
+    })
+      .sort({ N: 1 })
+      .toArray<Record<string, unknown>>();
+    expect(rows.map((r) => [Number(r.N), Number(r.BAL)])).toEqual([[0, 1000], [1, 1100], [2, 1210], [3, 1331]]);
+    expect(Object.keys(rows[0]).sort()).toEqual(["BAL", "LVL", "N"]);
+  });
+
+  it("M-23: projecting every column in table order still needs LVL", async () => {
+    const rows = await withRecursiveCTE(db, "X", { anchor: coll(B).find({ PARENT: "PIE" }).project({ PARENT: 1, CHILD: 1, QTY: 1 }), recursive: { collection: B, joinOn: { PARENT: "$X.CHILD" } } })
+      .sort({ LVL: 1, CHILD: 1 })
+      .toArray<Record<string, unknown>>();
+    expect(rows.map((r) => [r.CHILD, Number(r.LVL)])).toEqual([["APPLE", 1], ["CRUST", 1], ["BUTTER", 2], ["FLOUR", 2]]);
+  });
+
+  it("E2: a column named constructor is walked like any other", async () => {
+    const rows = await withRecursiveCTE(db, "P", { anchor: coll(P).find({ PARENT_ID: null }), recursive: { collection: P, joinOn: { PARENT_ID: "$P.ID" } } })
+      .sort({ LVL: 1, ID: 1 })
+      .toArray<Record<string, unknown>>();
+    expect(rows.map((r) => [Number(r.ID), r["constructor"], Number(r.LVL)])).toEqual([[1, "root", 1], [2, "kid", 2]]);
   });
 });

@@ -84,16 +84,25 @@ export type FieldOperators<V, IsString extends boolean> = {
   $notBetween?: readonly [Scalar<V>, Scalar<V>];
   $exists?: boolean;
   // NOT (…) of these operators. A row whose column is NULL does not match (SQL NOT), like $ne / $nin.
-  $not?: FieldOperators<V, IsString>;
+  $not?: NotOperand<V, IsString>;
   // Compare with every value of one column of another table (README "ANY / ALL subqueries").
   $gtAny?: AnyAllSubquery; $gteAny?: AnyAllSubquery; $ltAny?: AnyAllSubquery; $lteAny?: AnyAllSubquery;
   $gtAll?: AnyAllSubquery; $gteAll?: AnyAllSubquery; $ltAll?: AnyAllSubquery; $lteAll?: AnyAllSubquery;
   // Subquery forms build their own SQL; their arguments are not typed here.
   $inSelect?: unknown;
   $subquery?: unknown;
-} & (IsString extends true ? { $like?: string; $regex?: string; $options?: string } : Empty)
+} & (IsString extends true ? { $like?: string; $regex?: string; $options?: string } : unknown)
   // A JSON column holding an array: an element matching every condition (JSON_EXISTS).
-  & (Scalar<V> extends object ? (Scalar<V> extends Date | Buffer ? Empty : { $elemMatch?: Record<string, unknown> }) : Empty);
+  & (Scalar<V> extends object ? (Scalar<V> extends Date | Buffer ? unknown : { $elemMatch?: Record<string, unknown> }) : unknown);
+
+/** One of T's keys, present and defined. */
+type OneKeyOf<T> = { [K in keyof T]-?: { [P in K]-?: Exclude<T[P], undefined> } }[keyof T];
+/**
+ * The operand of field-level $not: at least one operator ($not: {} and $options alone are refused at runtime).
+ * `unknown`, not `Empty`, in FieldOperators' branches: `& Record<never, never>` defeats TS's weak-type check
+ * and would let `$not: 5` or `{ NAME: 5 }` compile.
+ */
+type NotOperand<V, IsString extends boolean> = FieldOperators<V, IsString> & (OneKeyOf<Omit<FieldOperators<V, IsString>, "$not" | "$options">> | { $not: unknown });
 
 /** "COL.a.b": a path into a JSON column. Known column first; the rest of the path is not checked. */
 export type JsonPath<W> = `${string & keyof W}.${string}`;

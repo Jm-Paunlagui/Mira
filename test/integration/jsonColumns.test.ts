@@ -123,6 +123,17 @@ describe("JSON columns: filters on paths", () => {
     await expect(docs.find({ "DOC.items": { $elemMatch: { sku: [1] } } } as never).toArray()).rejects.toThrow(/needs dotted names/);
     await expect(docs.find({ "DOC.items": { $elemMatch: { sku: { $eq: {} } } } } as never).toArray()).rejects.toThrow(/compares with strings, numbers/);
   });
+
+  it('W8f/g: an ordering comparison with null on a path or in $elemMatch is refused (a path returned the rows with NO value: { "DOC.vip": { $gt: null } } gave [3])', async () => {
+    const nullOrder = (op: string, col: string) =>
+      new RegExp(`^(?=[\\s\\S]*${op.replace("$", "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col.replace(".", "\\.")}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+    // Today: JSON_VALUE(...) IS NULL — document 3 (no vip) matches "vip > null".
+    for (const op of ["$gt", "$gte", "$lt", "$lte"]) {
+      await expect((async () => ids({ "DOC.vip": { [op]: null } }))()).rejects.toThrow(nullOrder(op, "DOC.vip"));
+      await expect((async () => ids({ "DOC.items": { $elemMatch: { qty: { [op]: null } } } }))()).rejects.toThrow(nullOrder(op, "DOC.items"));
+    }
+    await expect((async () => ids({ "DOC.total": { $between: [null, 100] } }))()).rejects.toThrow(nullOrder("$between", "DOC.total"));
+  });
 });
 
 describe("JSON columns: updates", () => {
