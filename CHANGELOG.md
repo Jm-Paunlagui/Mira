@@ -8,6 +8,12 @@
 - **Field-level `$not` now works.** Before: `{ AGE: { $not: { $gt: 30 } } }` type-checked and threw `Unsupported operator: $not`. It now compiles to `NOT (<the field's conditions>)`, takes every field operator, and binds every value. Like `$ne`, `$nin` and top-level `$not`, it is plain SQL `NOT`: a row whose column is NULL does not match (add `{ AGE: null }` in an `$or` to include those rows). An operand that is not a non-empty object of operators (`$not: 5`, `$not: {}`, an array, a `RegExp`) throws a `TypeError`. `$not` on a JSON path is still refused.
 - **An operator or unit name inherited from `Object.prototype` is refused.** Before: a key like `constructor`, `toString` or `hasOwnProperty` in a filter (`{ A: { constructor: 1 } }`), a `$now` unit, a `$dateTrunc` unit or a `$matchRecognize` measure wrote JavaScript source text into the SQL and Oracle failed with a syntax error; a `$matchRecognize` pattern naming `toString` compiled with an undefined variable. Values were always bound, so this was never injectable. Now each gives the same error as any other unknown name (`Unsupported operator`, `unknown unit`, `variable … is not defined`).
 - **Field-level `$not` refuses a `$in` / `$nin` that is not a list.** `{ ID: { $not: { $in: "5" } } }` would have compiled to `NOT (1=0)` and matched every row. It now throws a `TypeError`. A bare `$in` / `$nin` with a non-list operand is unchanged (`1=0` / `1=1`).
+
+### Behaviour changes (types)
+
+- **Field-level `$not` with a bare value, `{}`, `$options` alone or a `RegExp` is now a compile error.** Before: `{ NAME: { $not: 5 } }`, `{ NAME: { $not: {} } }`, `{ NAME: { $not: { $options: "i" } } }` and `{ NAME: { $not: /x/ } }` type-checked and threw a `TypeError` at runtime. The operand must now hold at least one operator.
+- **A column filter with the wrong primitive type is now a compile error.** Before: `{ NAME: 5 }`, `{ SALARY: "abc" }` and `{ SALARY: [1, 2] }` type-checked. Cause: `Record<never, never>` in `FieldOperators` disabled TypeScript's weak-type check, so any value was accepted as an (empty) operator object. Types only; runtime and generated SQL unchanged. This may break code that relied on the looser type — fix the value, or cast where the mismatch is intended.
+
 ## [4.0.0] — 2026-12-08
 
 Theme: the typed API offers only what the runtime runs. Valid queries build the same SQL as in 3.2.0. See [MIGRATION-4.0](docs/MIGRATION-4.0.md) for what to search for in your code.
