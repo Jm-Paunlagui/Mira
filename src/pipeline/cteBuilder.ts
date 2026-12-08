@@ -36,8 +36,8 @@
  *
  *   // Recursive CTE (org chart)
  *   const tree = await withRecursiveCTE(db, "org", {
- *     anchor: employees.find({ managerId: null }),
- *     recursive: { collection: "employees", joinOn: { managerId: "$org.id" } }
+ *     anchor: employees.find({ MANAGER_ID: null }),
+ *     recursive: { collection: "EMPLOYEES", joinOn: { MANAGER_ID: "$org.ID" } }
  *   })
  *     .sort({ LVL: 1 })
  *     .toArray();
@@ -109,12 +109,12 @@ function withCTE(db: import("../driver/db").WrapperDb, cteDefs: Record<string, Q
  *
  * @example
  *   const tree = await withRecursiveCTE(db, "org", {
- *     anchor: employees.find({ managerId: null }),  // root: employees with no manager
+ *     anchor: employees.find({ MANAGER_ID: null }),  // root: employees with no manager
  *     recursive: {
- *       collection: "employees",
- *       joinOn: { managerId: "$org.id" }  // child.managerId = parent.id
+ *       collection: "EMPLOYEES",
+ *       joinOn: { MANAGER_ID: "$org.ID" }  // child.MANAGER_ID = parent.ID
  *     }
- *   }).sort({ LVL: 1, name: 1 }).toArray();
+ *   }).sort({ LVL: 1, NAME: 1 }).toArray();
  */
 function withRecursiveCTE(db: import("../driver/db").WrapperDb, cteName: string, def: RecursiveDef): RecursiveCTEResult {
   return new RecursiveCTEResult(db, cteName, def);

@@ -1421,13 +1421,13 @@ For parent-child hierarchical data (org charts, categories, file trees):
 const { withRecursiveCTE } = require("@paunlagui/mira");
 
 const orgChart = await withRecursiveCTE(db, "org", {
-    anchor: employees.find({ managerId: null }), // Start: employees with no manager (root nodes)
+    anchor: employees.find({ MANAGER_ID: null }), // Start: employees with no manager (root nodes)
     recursive: {
-        collection: "employees",
-        joinOn: { managerId: "$org.id" }, // child.managerId = parent.id
+        collection: "EMPLOYEES",
+        joinOn: { MANAGER_ID: "$org.ID" }, // child.MANAGER_ID = parent.ID
     },
 })
-    .sort({ LVL: 1, name: 1 }) // LVL is added automatically (1 = root, 2 = direct report, etc.)
+    .sort({ LVL: 1, NAME: 1 }) // LVL is added automatically (1 = root, 2 = direct report, etc.)
     .toArray();
 ```
 

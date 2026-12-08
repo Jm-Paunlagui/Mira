@@ -6027,12 +6027,14 @@ Entry point: `parseFilter(filter, tableAlias?)` at `filterParser.ts:596-700`. To
 | `$inSelect: string` | `"f" IN (<raw sql>)` (raw passthrough) | `:431-437` |
 | `$and` / `$or` | `( a AND b )` / `( a OR b )` | `:612-633` |
 | `$nor` | `NOT ( a OR b )` | `:634-644` |
-| `$not` (**top level only**) | `NOT ( ... )` | `:645-652` |
+| `$not` (**top level only**) | `NOT ( ... )`. *Note (2026-12-08): field-level `$not` (`{ A: { $not: { $gt: 1 } } }` → `NOT (<field conditions>)`) is now available; see CHANGELOG.md [Unreleased].* | `:645-652` |
 | `$exists: {collection, match}` (top level) | `EXISTS (SELECT 1 FROM "c" WHERE "k" = t0."col" AND "k2" = :b)`. A `"$col"` value is an outer reference; anything else is bound; equality only | `:653-672` |
 | `$notExists: {collection, match}` | `NOT EXISTS (...)` | `:673-691` |
 | anything else | throws `FILTER_UNSUPPORTED_OPERATOR` | `:464-465` |
 
 Not available: field-level `$not`, `$expr`, `$elemMatch`, `$size`, `$type`, `$mod`, `$text`, field-to-field comparison, and functions on the column side (UPPER(col), TRUNC(date)).
+
+> Note (2026-12-08): field-level `$not` is now available (CHANGELOG.md [Unreleased]). The line above is kept as written at the time of this research; the other items in it were not re-checked.
 
 ### 2. Update operators (`parsers/updateParser.ts`)
 

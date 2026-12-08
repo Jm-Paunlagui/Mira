@@ -32,8 +32,8 @@ This guide is for apps on 3.1.x. Search your code for the patterns in the last c
 ## 3. Not changed in 3.2
 
 - `$group` `_id` object members that are not `"$COL"` strings (`{ R: 1 }`, `{ REG: "R" }`) are not checked: `{ R: 1 }` names a real column and groups by it, and a bad literal cannot be told from a column without the schema. An array `_id` of literals only (`[1]`) still equals `_id: null`.
-- A bare filter `$subquery` (`{ SAL: { $subquery: { … } } }`) still builds `WHERE (SELECT * FROM …)`: it fails on Oracle 19c, and whether it fails on 23ai is unproven.
-- A scalar `$cond.if` (a string, `{}`), a scalar `$having` value (`{ t: 5 }`), a `Date` operand in a simple condition and a single-key `{ $gt: 5 }` are still read as before (`1=1`, ignored, or a column named `gt`). They are the next candidates for a clear error.
+- A bare filter `$subquery` (`{ SAL: { $subquery: { … } } }`) still builds `WHERE (SELECT * FROM …)`: it fails on Oracle 19c, and whether it fails on 23ai is unproven. Refused with a `TypeError` after 4.0.0; see CHANGELOG.md [Unreleased].
+- A scalar `$cond.if` (a string, `{}`), a scalar `$having` value (`{ t: 5 }`), a `Date` operand in a simple condition and a single-key `{ $gt: 5 }` are still read as before (`1=1`, ignored, or a column named `gt`). They are the next candidates for a clear error. Changed after 4.0.0: the `Date` operand is now bound and compared, and the other three throw a `TypeError`; see CHANGELOG.md [Unreleased].
 - `$group` `_id: "R"` (a scalar without `$`) still groups by column `R`.
 - A recursive CTE whose anchor is a projected query (`find().project({ ID: 1 })`) still fails at Oracle with `ORA-01789`. Fixed after 4.0.0; see CHANGELOG.md [Unreleased].
 - Synonyms, other schemas and mixed-case names are still not supported by `withRecursiveCTE` (now a clear error).
