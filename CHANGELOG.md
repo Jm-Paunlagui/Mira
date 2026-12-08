@@ -19,12 +19,18 @@ Theme: the typed API offers only what the runtime runs. Valid queries build the 
 
 ### Security
 
-- **`buildAnyAllSubquery` now accepts only `ANY`, `ALL` or `SOME` (any letter case) as `comparison`, and throws a `TypeError` otherwise.** The argument was written into the SQL unchecked, so an application that passed user input there was open to SQL injection. All 3.x releases up to 3.2.0 have this behaviour; if you cannot upgrade, never pass a value you did not write yourself.
+- **`buildAnyAllSubquery` now accepts only `ANY`, `ALL` or `SOME` (any letter case) as `comparison`, and throws a `TypeError` otherwise.** The argument was written into the SQL unchecked, so an application that passed user input there was open to SQL injection. Releases 3.0.0 to 3.2.0 have this behaviour; it is fixed for 3.x in 3.2.1.
 
 ### Added
 
 - Exported types `MiraPerformance`, `ExplainPlanRow`, `MaterializedViewOptions` and `AnyAllSubquery`.
 - `explainPlan` and `createMaterializedView` accept a typed-table query (they already ran it; the type refused it).
+
+## [3.2.1] — 2026-12-08
+
+### Security
+
+- **`buildAnyAllSubquery` now accepts only `ANY`, `ALL` or `SOME` (any letter case) as `comparison`, and throws a `TypeError` otherwise.** The argument was written into the SQL unchecked, so an application that passed user input there was open to SQL injection. Affects 3.0.0 to 3.2.0. Calls that pass one of the three keywords build the same SQL as before.
 
 ## [3.2.0] — 2026-12-08
 
