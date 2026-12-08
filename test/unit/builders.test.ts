@@ -136,6 +136,82 @@ describe("unit: parseFilter", () => {
     expect(parseFilter({ $not: { A: 1 } }).whereClause).toBe('WHERE NOT ("A" = :where_A_0)');
   });
 
+  it("DEFECT: field-level $not compiles its operators inside NOT (…), sharing the bind counter", () => {
+    expect(parseFilter({ A: { $not: { $gt: 1 } } })).toEqual({ whereClause: 'WHERE NOT ("A" > :where_A_0)', binds: { where_A_0: 1 } });
+    expect(parseFilter({ A: { $not: { $gte: 1, $lt: 5 } } })).toEqual({ whereClause: 'WHERE NOT (("A" >= :where_A_0 AND "A" < :where_A_1))', binds: { where_A_0: 1, where_A_1: 5 } });
+    expect(parseFilter({ S: { $not: { $in: ["a", "b"] } } }).whereClause).toBe('WHERE NOT ("S" IN (:where_S_0, :where_S_1))');
+    expect(parseFilter({ S: { $not: { $in: [] } } }).whereClause).toBe("WHERE NOT (1=0)");
+    expect(parseFilter({ N: { $not: { $regex: "^J", $options: "i" } } })).toEqual({ whereClause: 'WHERE NOT (REGEXP_LIKE("N", :where_N_0, :where_N_opts_1))', binds: { where_N_0: "^J", where_N_opts_1: "i" } });
+    expect(parseFilter({ N: { $not: { $like: "J%" } } }).whereClause).toBe('WHERE NOT ("N" LIKE :where_N_0)');
+    // a sibling operator on the same field, and $or / $and around it: one counter, no collisions
+    expect(parseFilter({ A: { $gt: 0, $not: { $gt: 5 } } })).toEqual({ whereClause: 'WHERE ("A" > :where_A_0 AND NOT ("A" > :where_A_1))', binds: { where_A_0: 0, where_A_1: 5 } });
+    expect(parseFilter({ $or: [{ A: { $not: { $gt: 1 } } }, { B: 2 }] }).whereClause).toBe('WHERE (NOT ("A" > :where_A_0) OR "B" = :where_B_1)');
+    expect(parseFilter({ $and: [{ A: { $not: { $lt: 1 } } }, { A: { $not: { $gt: 9 } } }] })).toEqual({ whereClause: 'WHERE (NOT ("A" < :where_A_0) AND NOT ("A" > :where_A_1))', binds: { where_A_0: 1, where_A_1: 9 } });
+    // nested $not, NULL handling of the inner operators, ANY/ALL, correlated subquery alias
+    expect(parseFilter({ A: { $not: { $not: { $eq: 1 } } } }).whereClause).toBe('WHERE NOT (NOT ("A" = :where_A_0))');
+    expect(parseFilter({ A: { $not: { $eq: null } } })).toEqual({ whereClause: 'WHERE NOT ("A" IS NULL)', binds: {} });
+    expect(parseFilter({ A: { $not: { $exists: true } } }).whereClause).toBe('WHERE NOT ("A" IS NOT NULL)');
+    expect(parseFilter({ SALARY: { $not: { $lteAll: { collection: "BONUS", field: "AMT" } } } }).whereClause).toBe('WHERE NOT ("SALARY" <= ALL (SELECT "AMT" FROM "BONUS"))');
+    expect(parseFilter({ SAL: { $not: { $gt: { $subquery: { collection: "E", aggregate: "$avg", field: "SAL", where: { D: "$outer.D" } } } } } }, "t9").whereClause).toContain('NOT ("SAL" > (SELECT AVG("SAL") FROM "E" WHERE "D" = t9."D"))');
+    expect(parseFilter({ A: { $not: Object.assign(Object.create(null), { $gt: 1 }) } }).whereClause).toBe('WHERE NOT ("A" > :where_A_0)');
+    // the field-level and top-level forms agree
+    expect(parseFilter({ A: { $not: { $gt: 1 } } }).whereClause).toBe(parseFilter({ $not: { A: { $gt: 1 } } }).whereClause);
+  });
+
+  it("field-level $not refuses an operand that is not a non-empty object of operators", () => {
+    for (const v of [5, "x", true, null, undefined, [1], new Date(0), /x/, {}, new (class X {})(), { $options: "i" }, { $else: 1 }]) {
+      const build = () => parseFilter({ A: { $not: v } });
+      expect(build).toThrow(TypeError);
+      expect(build).toThrow(/\$not on "A" takes an object of operators/);
+    }
+    expect(() => parseFilter({ A: { $not: { B: 1 } } })).toThrow(/Unsupported operator: B/);
+    expect(() => parseFilter({ A: { $not: { $bogus: 1 } } })).toThrow(/Unsupported operator: \$bogus/);
+  });
+
+  it("SECURITY: an operator name inherited from Object.prototype is refused, never spliced (CWE-1321)", () => {
+    const own = JSON.parse('{"A":{"__proto__":1}}'); // an OWN "__proto__" key, as JSON.parse makes
+    for (const f of [{ A: { constructor: 1 } }, { A: { hasOwnProperty: 1 } }, { A: { toString: 1 } }, { A: { $not: { constructor: 1 } } }, own]) {
+      expect(() => parseFilter(f)).toThrow(/Unsupported operator/);
+    }
+  });
+
+  it("SECURITY: a $now unit inherited from Object.prototype is refused, never spliced", () => {
+    for (const unit of ["constructor", "toString", "__proto__"]) {
+      const amounts = JSON.parse(`{"${unit}":1}`);
+      expect(() => parseFilter({ A: { $lt: { $now: { minus: amounts } } } })).toThrow(new RegExp(`unknown unit "${unit}"`));
+    }
+  });
+
+  it("SECURITY: field-level $not refuses $in / $nin whose operand is not a list (no silent NOT (1=0) widening)", () => {
+    for (const [f, op, kind] of [
+      [{ A: { $not: { $in: "abc" } } }, "$in", "a string"],
+      [{ A: { $not: { $in: { a: 1 } } } }, "$in", "an object"],
+      [{ A: { $not: { $nin: 5 } } }, "$nin", "a number"],
+      [{ A: { $not: { $nin: null } } }, "$nin", "null"],
+      [{ A: { $not: { $not: { $in: "x" } } } }, "$in", "a string"],
+    ] as [Record<string, unknown>, string, string][]) {
+      let err: unknown;
+      try { parseFilter(f); } catch (e) { err = e; }
+      expect(err).toBeInstanceOf(TypeError);
+      const msg = (err as Error).message;
+      expect(msg).toContain(`$not on "A": ${op} takes a list`);
+      expect(msg).toContain(`not ${kind}`);
+      expect(msg).not.toContain("abc");
+    }
+    // the empty list stays a valid (always-true) negation
+    expect(parseFilter({ S: { $not: { $in: [] } } }).whereClause).toBe("WHERE NOT (1=0)");
+    expect(parseFilter({ S: { $not: { $nin: [] } } }).whereClause).toBe("WHERE NOT (1=1)");
+  });
+
+  it("bare $in / $nin with a non-list operand keep their 4.0 output (behaviour lock)", () => {
+    expect(parseFilter({ A: { $in: "abc" } })).toEqual({ whereClause: "WHERE 1=0", binds: {} });
+    expect(parseFilter({ A: { $nin: "abc" } })).toEqual({ whereClause: "WHERE 1=1", binds: {} });
+  });
+
+  it("$not on a JSON path is still refused (not offered by the typed API)", () => {
+    expect(() => parseFilter({ "DOC.a": { $not: { $gt: 1 } } })).toThrow(/\$not is not supported on a JSON path/);
+  });
+
   it("null / undefined / $exists map to IS [NOT] NULL", () => {
     expect(parseFilter({ A: null })).toEqual({ whereClause: 'WHERE "A" IS NULL', binds: {} });
     expect(parseFilter({ A: undefined }).whereClause).toBe('WHERE "A" IS NULL');
@@ -578,6 +654,11 @@ describe("unit: aggregate pipeline", () => {
     expect(sql).toContain('"R" = :where_R_3'); // not an alias: left as written
   });
 
+  it("DEFECT: $match with field-level $not on a $group alias", () => {
+    const { sql } = agg([{ $group: { _id: "$R", total: { $sum: "$A" } } }, { $match: { total: { $not: { $gt: 5 } } } }]);
+    expect(sql).toContain('NOT ("TOTAL" > :where_TOTAL_0)');
+  });
+
   it("expressions: every date unit, $literal, $round/$trunc forms, null and argument errors", () => {
     const one = (e: unknown) => {
       const { sql, binds } = agg([{ $project: { X: e } }]);
@@ -636,6 +717,13 @@ describe("unit: aggregate pipeline", () => {
       [{ ...base, define: { A: true, B: { $gt: ["$X", { $prev: ["$X", -1] }] } } }, /\$prev expects/],
     ] as [unknown, RegExp][])
       expect(() => mr(spec as never)).toThrow(re);
+  });
+
+  it("SECURITY: names inherited from Object.prototype are refused in $dateTrunc units, $matchRecognize measures and pattern variables", () => {
+    expect(() => agg([{ $project: { X: { $dateTrunc: { date: "$D", unit: "constructor" } } } }])).toThrow(/\$dateTrunc expects unit/);
+    const base = { orderBy: { D: 1 }, pattern: "Z+", define: { Z: { QTY: 0 } } };
+    expect(() => agg([{ $matchRecognize: { ...base, measures: { M: { constructor: "$D" } } } }])).toThrow(/measure M: use/);
+    expect(() => agg([{ $matchRecognize: { ...base, pattern: "Z toString" } }])).toThrow(/variable toString is not defined/);
   });
 
   it("$lookup pipeline / $connectBy stage / outer $lateralJoin: SQL shape and refusals", () => {

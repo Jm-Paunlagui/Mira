@@ -118,11 +118,12 @@ interface MiraHealth<P extends string = string> {
 /**
  * Validates `input`, registers its pools, and returns the Mira API bound to them.
  * Pools open lazily on first use.
+ * Pool names (`P`) are inferred from `pools` only: `defaultPool` is checked against them, never widens or narrows them.
  *
  * @throws {MiraConfigError} for an invalid config.
  * @throws {Error} when a pool name is already open or held by another live instance.
  */
-function createMira<P extends string>(input: MiraConfig<P> | ResolvedMiraConfig<P>): Mira<P> {
+function createMira<P extends string>(input: MiraConfig<P> | ResolvedMiraConfig<NoInfer<P>>): Mira<P> {
   const resolved = defineConfig(input as MiraConfig<P>);
   const names = resolved.poolNames;
 

@@ -220,7 +220,7 @@ function buildAggregateSQL(tableName: string, pipeline: Array<any>, db: Record<s
         for (const [k, acc] of Object.entries(stage.$group as Record<string, DslSpec>)) {
           if (k === "_id" || !acc || typeof acc !== "object") continue;
           const op = Object.keys(acc)[0];
-          if (op in ARRAY_ACCUMULATORS) arrays[k.toUpperCase()] = ARRAY_ACCUMULATORS[op];
+          if (Object.hasOwn(ARRAY_ACCUMULATORS, op)) arrays[k.toUpperCase()] = ARRAY_ACCUMULATORS[op];
           else if (op === "$percentile" && Array.isArray(acc.$percentile?.p)) arrays[k.toUpperCase()] = "array";
           else delete arrays[k.toUpperCase()];
         }
@@ -766,7 +766,8 @@ function _buildAggExpr(expr: Record<string, DslSpec>, binds: Record<string, unkn
           return `TO_CHAR(${one(val.date)}, '${fmt}')`;
         }
         case "$dateTrunc": {
-          const fmt = DATE_TRUNC_UNITS[val?.unit];
+          const unit = val?.unit;
+          const fmt = typeof unit === "string" && Object.hasOwn(DATE_TRUNC_UNITS, unit) ? DATE_TRUNC_UNITS[unit] : undefined;
           if (!fmt) throw new Error(MSG.PIPELINE_EXPRESSION_ARGS(op, `unit one of ${Object.keys(DATE_TRUNC_UNITS).join(", ")}`));
           return `TRUNC(${one(val.date)}, '${fmt}')`;
         }
@@ -1186,13 +1187,13 @@ function _buildMatchRecognize(spec: DslSpec, source: string, counter: Counter): 
   // PATTERN: only variables, quantifiers, grouping, alternation and anchors.
   const tokens = typeof pattern === "string" ? pattern.match(/[A-Za-z_][A-Za-z0-9_]*|\{\d+(?:,\d*)?\}|[()|*+?^$]|\s+/g) : null;
   if (!tokens || tokens.join("") !== pattern || !pattern.trim()) throw bad("pattern may contain only variable names, quantifiers (* + ? {n,m}), ( ) | ^ $");
-  for (const t of tokens) if (/^[A-Za-z_]/.test(t) && !(t in define)) throw bad(`variable ${t} is not defined (add it to define)`);
+  for (const t of tokens) if (/^[A-Za-z_]/.test(t) && !Object.hasOwn(define, t)) throw bad(`variable ${t} is not defined (add it to define)`);
 
   const col = (ref: unknown): string => {
     if (ref === "*") return "*";
     const m = typeof ref === "string" ? /^\$(?:([A-Z][A-Z0-9_]*)\.)?(.+)$/.exec(ref) : null;
     if (!m) throw bad(`a measure takes "$COLUMN" or "$VARIABLE.COLUMN", got ${JSON.stringify(ref)}`);
-    if (m[1] && !(m[1] in define)) throw bad(`variable ${m[1]} is not defined`);
+    if (m[1] && !Object.hasOwn(define, m[1])) throw bad(`variable ${m[1]} is not defined`);
     return `${m[1] ? `${m[1]}.` : ""}${quoteIdentifier(m[2])}`;
   };
   const outputs: string[] = [];
@@ -1201,7 +1202,7 @@ function _buildMatchRecognize(spec: DslSpec, source: string, counter: Counter): 
     let expr: string;
     if (op === "$classifier") expr = "CLASSIFIER()";
     else if (op === "$matchNumber") expr = "MATCH_NUMBER()";
-    else if (op && MR_AGGS[op]) expr = `${MR_AGGS[op]}(${col(val)})`;
+    else if (op && Object.hasOwn(MR_AGGS, op)) expr = `${MR_AGGS[op]}(${col(val)})`;
     else throw bad(`measure ${alias}: use $first, $last, $sum, $min, $max, $avg, $count, $classifier or $matchNumber`);
     outputs.push(alias.toUpperCase());
     return `${expr} AS ${quoteIdentifier(alias.toUpperCase())}`;

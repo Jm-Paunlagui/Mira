@@ -88,7 +88,7 @@ function jsonFieldCondition(field: string, expr: unknown, binds: Binds, counter:
 
   const parts: string[] = [];
   for (const [op, v] of Object.entries(expr)) {
-    if (op in COMPARE) {
+    if (Object.hasOwn(COMPARE, op)) {
       if (v === null) parts.push(`${value("")} IS ${op === "$ne" ? "NOT " : ""}NULL`);
       else parts.push(`${value(v)} ${COMPARE[op]} ${bind(scalarBind(v))}`);
     } else if (op === "$in" || op === "$nin") {
@@ -136,7 +136,7 @@ function elemMatch(col: string, path: string, field: string, cond: unknown, bind
       return [{ text: `${target} == ${literal(spec)}`, negated: false }];
     }
     return Object.entries(spec).map(([op, v]) => {
-      if (op in PATH_COMPARE) return { text: `${target} ${PATH_COMPARE[op]} ${literal(v)}`, negated: false };
+      if (Object.hasOwn(PATH_COMPARE, op)) return { text: `${target} ${PATH_COMPARE[op]} ${literal(v)}`, negated: false };
       if (op === "$in" || op === "$nin") {
         if (!Array.isArray(v) || v.length === 0) fail(`${field}: ${op} needs a non-empty list`);
         return { text: `(${(v as unknown[]).map((x) => `${target} == ${literal(x)}`).join(" || ")})`, negated: op === "$nin" };

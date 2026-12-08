@@ -178,6 +178,10 @@ const oracleMongoWrapperMessages = {
     `[subqueryBuilder] buildAnyAllSubquery: comparison must be "ANY", "ALL" or "SOME", not ${JSON.stringify(String(got).slice(0, 40))}. It is written into the SQL, so no other text is accepted.`,
   IN_SELECT_INVALID: (got: string) =>
     `[filterParser] $inSelect takes a query (collection.find(…).project(…)), a sql\`…\` statement or an array of values, not ${/^[aeiou]/.test(got) ? "an" : "a"} ${got}. A plain SQL string is no longer run: write it as sql\`SELECT … WHERE X = \${value}\`.`,
+  FIELD_NOT_OPERAND_INVALID: (field: unknown, got: string) =>
+    `[filterParser] $not on ${JSON.stringify(String(field).slice(0, 128))} takes an object of operators ({ $gt: 1 }, { $in: [...] }, { $regex: "..." }), not ${got}. For "not equal to a value" use $ne. A row whose column is NULL never matches $not (SQL NOT): add { COL: null } in an $or to include it.`,
+  FIELD_NOT_IN_NOT_LIST: (field: unknown, op: string, got: string) =>
+    `[filterParser] $not on ${JSON.stringify(String(field).slice(0, 128))}: ${op} takes a list of values, not ${got}. Under $not a non-list would match every row, so it is refused.`,
   UNTRUSTED_FILTER: (path: string, why: string) =>
     `[sanitizeFilter] ${path}: ${why}. Untrusted input may only give plain values (string, number, boolean, null, Date); build operators in code.`,
   QUERY_TOO_LARGE: (where: string, max: number) =>

@@ -29,3 +29,7 @@ void emp.find({ SALARY: { $gtAny: { collection: "BONUS", field: "AMT" } } });
 void emp.find({ SALARY: { $not: { $lteAll: { collection: "BONUS", field: "AMT" } } } });
 const spec: AnyAllSubquery = { collection: "ALIASES", field: "NAME" };
 void emp.find({ NAME: { $gteAny: spec, $ltAll: spec } });
+
+// ── field-level $not takes operators ────────────────────────────────────────
+void emp.find({ SALARY: { $not: { $gt: 1, $lt: 9 } } });
+void emp.find({ NAME: { $not: { $regex: "^J", $options: "i" } } });

@@ -125,6 +125,14 @@ describe("unit: defineTable", () => {
     const plain = new OracleCollection("ORDERS", db).find({ TOTAL: { $gt: 100 }, NOTE: null }).sort({ ID: -1 }).project({ ID: 1 })._buildSQL();
     expect(typed.sql).toBe(plain.sql);
   });
+
+  it("DEFECT: a typed find() with field-level $not builds the same SQL as the untyped one", () => {
+    const typed = Orders.on(db).find({ TOTAL: { $not: { $gt: 100 } } }).untyped._buildSQL();
+    const plain = new OracleCollection("ORDERS", db).find({ TOTAL: { $not: { $gt: 100 } } })._buildSQL();
+    expect(typed.sql).toBe(plain.sql);
+    expect(typed.binds).toEqual(plain.binds);
+    expect(typed.sql).toContain('NOT ("TOTAL" > :where_TOTAL_0)');
+  });
 });
 
 describe("unit: generateTableTypes (stub catalogue)", () => {

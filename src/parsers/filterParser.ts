@@ -38,6 +38,7 @@
  *   │ $between    │ Range — WHERE "field" BETWEEN :min AND :max      │
  *   │ $notBetween │ NOT BETWEEN                                      │
  *   │ $exists     │ IS NOT NULL / IS NULL                            │
+ *   │ $not        │ NOT (<field ops>) — { A: { $not: { $gt: 1 } } }  │
  *   │ $regex      │ Pattern match — REGEXP_LIKE("field", :pattern[, :opts]) │
  *   │ $options    │ Regex flags sibling (e.g. 'i' for case-insensitive)     │
  *   │ $like       │ SQL LIKE — WHERE "field" LIKE :pattern           │
@@ -206,7 +207,8 @@ function _nowExpr(field: string, spec: unknown, binds: Record<string, unknown>, 
       throw new TypeError(`$now.${dir} on "${field}" must be an object of units`);
     }
     for (const [unit, n] of Object.entries(amounts as Record<string, unknown>)) {
-      const oracleUnit = NOW_UNITS[unit];
+      // Own keys only: NOW_UNITS["constructor"] would be Object.prototype's function.
+      const oracleUnit = Object.hasOwn(NOW_UNITS, unit) ? NOW_UNITS[unit] : undefined;
       if (!oracleUnit) throw new TypeError(`$now.${dir} on "${field}": unknown unit "${unit}" (use days, hours, minutes or seconds)`);
       if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
         throw new TypeError(`$now.${dir}.${unit} on "${field}" must be a finite, non-negative number`);
@@ -283,7 +285,9 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
   // An operand's shape depends on its operator (Mongo-style DSL), so it stays
   // loosely typed here; each branch below checks what it needs.
   for (const [op, val] of Object.entries(expr as Record<string, any>)) {
-    if (COMPARISON_OPS[op]) {
+    // Own keys only: "constructor" / "toString" / an own "__proto__" key would
+    // otherwise resolve through Object.prototype and be spliced as the operator.
+    if (Object.hasOwn(COMPARISON_OPS, op)) {
       // Check if val is a correlated $subquery object
       if (
         val &&
@@ -372,6 +376,8 @@ function _parseFieldExpr(field: string, expr: any, binds: Record<string, unknown
       binds[bmin] = val[0];
       binds[bmax] = val[1];
       conditions.push(`${qField} NOT BETWEEN :${bmin} AND :${bmax}`);
+    } else if (op === "$not") {
+      conditions.push(_fieldNot(field, val, binds, outerAlias, counter));
     } else if (op === "$exists") {
       conditions.push(val ? `${qField} IS NOT NULL` : `${qField} IS NULL`);
     } else if (op === "$regex") {
@@ -540,6 +546,47 @@ function _anyAllOperand(op: string, val: unknown): { collection: string; field: 
     throw new TypeError(MSG.ANY_ALL_OPERAND_INVALID(op, "an object without a non-empty string collection and field"));
   }
   return { collection, field };
+}
+
+// ─── _fieldNot ───────────────────────────────────────────────────
+/**
+ * Field-level $not: { A: { $not: { $gt: 1, $lt: 5 } } } → NOT (("A" > :b0 AND "A" < :b1)).
+ * The operand is compiled by _parseFieldExpr itself (same operators, same counter), so
+ * $not adds only NOT and parentheses to the SQL text; every value stays a bind.
+ * Plain SQL negation, like $ne / $nin / $notBetween / top-level $not: a row whose column
+ * is NULL does not match. Anything but a non-empty plain object of operators is refused:
+ * dropping a negation would silently widen the result.
+ *
+ * @param {string} field - The column the operators apply to
+ * @param {unknown} val - The $not operand as given
+ * @param {Object} binds - The bind accumulator (mutated)
+ * @param {string} outerAlias - Table alias for correlated subqueries
+ * @param {Object} counter - Per-call bind counter
+ * @returns {string} NOT (<inner condition>)
+ * @throws {TypeError} The operand is not a non-empty plain object, or yields no condition
+ */
+function _fieldNot(field: string, val: unknown, binds: Record<string, unknown>, outerAlias: string | null | undefined, counter: Record<string, any>): string {
+  const proto = val !== null && typeof val === "object" ? Object.getPrototypeOf(val) : undefined;
+  const plain = proto === Object.prototype || proto === null;
+  if (typeof val !== "object" || val === null || Array.isArray(val) || !plain || Object.keys(val).length === 0) {
+    const got = val === null ? "null" : val === undefined ? "a missing value" : Array.isArray(val) ? "a list"
+      : val instanceof RegExp ? 'a RegExp (write { $regex: "…" })' : val instanceof Date ? "a Date"
+      : typeof val !== "object" ? `a ${typeof val}` : !plain ? "a class instance" : "an empty object";
+    throw new TypeError(MSG.FIELD_NOT_OPERAND_INVALID(field, got));
+  }
+  // Bare $in / $nin read a non-list as "no values" (1=0 / 1=1); under NOT that flips
+  // to every row. Refuse it here (nested $not operands are checked at their own level).
+  for (const op of ["$in", "$nin"] as const) {
+    if (!Object.hasOwn(val, op)) continue;
+    const list = (val as Record<string, unknown>)[op];
+    if (!Array.isArray(list)) {
+      const kind = list === null ? "null" : list === undefined ? "a missing value" : typeof list === "object" ? "an object" : `a ${typeof list}`;
+      throw new TypeError(MSG.FIELD_NOT_IN_NOT_LIST(field, op, kind));
+    }
+  }
+  const inner = _parseFieldExpr(field, val, binds, outerAlias, counter);
+  if (!inner) throw new TypeError(MSG.FIELD_NOT_OPERAND_INVALID(field, "an object with no condition ($options or $else alone)"));
+  return `NOT (${inner})`;
 }
 
 // ─── _buildCorrelatedSubquery ────────────────────────────────────

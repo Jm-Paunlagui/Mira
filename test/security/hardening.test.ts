@@ -144,6 +144,15 @@ describe("security: nesting depth (stack exhaustion)", () => {
     expect(() => assertMaxDepth(null, "t")).not.toThrow();
     expect(() => assertMaxDepth(Object.create(null), "t")).not.toThrow();
   });
+
+  it("a field-level $not chain deeper than 100 levels is refused; 50 compiles", () => {
+    const chain = (n: number) => { let v: unknown = { $gt: 1 }; for (let i = 0; i < n; i++) v = { $not: v }; return v; };
+    expect(() => parseFilter({ A: chain(200) })).toThrow(/nested more than 100 levels/);
+    expect(parseFilter({ A: chain(50) }).whereClause.startsWith("WHERE NOT (NOT (")).toBe(true);
+    // exact edge: { A: chain(n) } is n + 2 levels deep (the filter, n $not wrappers, the { $gt } object): 98 → 100 compiles, 99 → 101 is refused
+    expect(parseFilter({ A: chain(98) }).whereClause).toBe(`WHERE ${"NOT (".repeat(98)}"A" > :where_A_0${")".repeat(98)}`);
+    expect(() => parseFilter({ A: chain(99) })).toThrow(/nested more than 100 levels/);
+  });
 });
 
 describe("security: inlined binds (CREATE VIEW / materialized view)", () => {
@@ -202,6 +211,22 @@ describe("security: untrusted filters", () => {
     const r = parseFilter({ ID: { $inSelect: sql`SELECT ID FROM T WHERE A = ${"x"} AND B = ${2}` }, NAME: "n" });
     expect(r.whereClause).toMatch(/^WHERE "ID" IN \(SELECT ID FROM T WHERE A = :sq_\d+_p0 AND B = :sq_\d+_p1\) AND "NAME" = :where_NAME_\d+$/);
     expect(Object.values(r.binds)).toEqual(["x", 2, "n"]);
+  });
+
+  it("SECURITY: field-level $not keeps every value bound and refuses hostile operands", async () => {
+    const { sanitizeFilter } = await import("../../src");
+    const P = "x' OR '1'='1";
+    const r = parseFilter({ NAME: { $not: { $eq: P, $in: [P, P + "--"], $like: P, $regex: P, $options: P } } });
+    expect(r.whereClause).toBe('WHERE NOT (("NAME" = :where_NAME_0 AND "NAME" IN (:where_NAME_1, :where_NAME_2) AND "NAME" LIKE :where_NAME_3 AND REGEXP_LIKE("NAME", :where_NAME_4, :where_NAME_opts_5)))');
+    expect(Object.values(r.binds)).toEqual([P, P, P + "--", P, P, P]);
+    let msg = "";
+    try { parseFilter({ NAME: { $not: "1=1) OR (1=1" } }); } catch (e) { expect(e).toBeInstanceOf(TypeError); msg = (e as Error).message; }
+    expect(msg).toMatch(/\$not on "NAME"/);
+    expect(msg).not.toContain("1=1");
+    expect(() => parseFilter({ NAME: { $not: { "1=1) OR (1": 1 } } })).toThrow(/Unsupported operator/);
+    // request input cannot carry $not at all
+    expect(() => sanitizeFilter({ NAME: { $not: { $ne: "x" } } })).toThrow(/"NAME": an object/);
+    expect(() => sanitizeFilter({ $not: { NAME: "x" } })).toThrow(/operators are not accepted/);
   });
 });
 

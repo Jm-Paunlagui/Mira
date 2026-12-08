@@ -793,6 +793,11 @@ await users
         $not: { status: "inactive" },
     })
     .toArray();
+
+// NOT on one field — any field operators inside
+await users.find({ age: { $not: { $gt: 65 } } }).toArray(); // NOT ("age" > :b)
+// Like $ne / $nin, a row whose column is NULL does not match (SQL NOT). To include those rows:
+await users.find({ $or: [{ age: null }, { age: { $not: { $gt: 65 } } }] }).toArray();
 ```
 
 ### Chaining: Sort, Limit, Skip, Project
@@ -1819,7 +1824,7 @@ console.log(sql);
 | `$and`        | `AND`              | `{ $and: [{...}, {...}] }`                   |
 | `$or`         | `OR`               | `{ $or: [{...}, {...}] }`                    |
 | `$nor`        | `NOT (... OR ...)` | `{ $nor: [{...}, {...}] }`                   |
-| `$not`        | `NOT (...)`        | `{ $not: { status: 'inactive' } }`           |
+| `$not`        | `NOT (...)`        | `{ $not: { status: 'inactive' } }` or `{ age: { $not: { $gt: 65 } } }` |
 | `$gtAny` … `$lteAll` | `> ANY` / `ALL (SELECT …)` | `{ a: { $gtAll: { collection: 'B', field: 'AMT' } } }` |
 
 ### Update Operators
