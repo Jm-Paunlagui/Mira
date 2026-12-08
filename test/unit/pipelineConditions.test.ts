@@ -99,6 +99,41 @@ describe("unit: pipeline conditions (M-22)", () => {
     expect(agg([g, { $having: {} }]).sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R"');
     expect(agg([g, { $having: { t: { $gte: 2 } } }]).sql).toBe('SELECT "R", SUM("A") AS "T" FROM "T" GROUP BY "R" HAVING SUM("A") >= :having_0');
   });
+
+  it("DEFECT: M-22e: { COL: { $eq: null } } / { COL: { $ne: null } } build IS NULL / IS NOT NULL with no bind (was = :cond_0 / <> :cond_0 bound to NULL: never true)", () => {
+    const eq = agg(cond({ D: { $eq: null } }));
+    expect(eq.sql).toBe('SELECT CASE WHEN "D" IS NULL THEN :agg_0 ELSE :agg_1 END AS "X" FROM "T"');
+    expect(eq.binds).toEqual({ agg_0: 1, agg_1: 0 });
+    const ne = agg(cond({ D: { $ne: null } }));
+    expect(ne.sql).toBe('SELECT CASE WHEN "D" IS NOT NULL THEN :agg_0 ELSE :agg_1 END AS "X" FROM "T"');
+    expect(ne.binds).toEqual({ agg_0: 1, agg_1: 0 });
+    // The same shape through every caller of the condition builder.
+    expect(agg(sw({ D: { $eq: null } })).sql).toContain('CASE WHEN "D" IS NULL THEN');
+    expect(agg(mr({ D: { $ne: null } })).sql).toContain('DEFINE A AS "D" IS NOT NULL');
+    const w = rec({ D: { $eq: null } });
+    expect(w.sql).toContain('WHERE e."D" IS NULL');
+    expect(Object.values(w.binds)).not.toContain(null);
+    // Parity with the expression form, which already gets it right.
+    expect(agg(cond({ $eq: ["$D", null] })).sql).toBe(eq.sql);
+    expect(agg(cond({ $ne: ["$D", null] })).sql).toBe(ne.sql);
+  });
+
+  it("DEFECT: M-22f: a Buffer / Uint8Array operand in a simple condition is bound as a value (was PIPELINE_COND_SEVERAL: its byte indexes read as operators)", () => {
+    const buf = Buffer.from("ab");
+    const r = agg(cond({ D: buf }));
+    expect(r.sql).toBe('SELECT CASE WHEN "D" = :cond_0 THEN :agg_1 ELSE :agg_2 END AS "X" FROM "T"');
+    expect(r.binds.cond_0).toBeInstanceOf(Buffer);
+    expect(r.binds.cond_0).toBe(buf);
+    const u8 = new Uint8Array([1, 2]);
+    const u = agg(cond({ D: u8 }));
+    expect(u.sql).toBe('SELECT CASE WHEN "D" = :cond_0 THEN :agg_1 ELSE :agg_2 END AS "X" FROM "T"');
+    expect(u.binds.cond_0).toBe(u8);
+    expect(agg(sw({ D: buf })).sql).toContain('CASE WHEN "D" = :cond_0 THEN');
+    expect(agg(mr({ D: buf })).sql).toContain('DEFINE A AS "D" = :cond_0');
+    const w = rec({ D: buf });
+    expect(w.sql).toContain('WHERE e."D" = :rw_cond_0');
+    expect(w.binds.rw_cond_0).toBe(buf);
+  });
 });
 
 describe("unit: $merge column names", () => {
