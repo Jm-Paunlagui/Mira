@@ -1303,17 +1303,18 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     expect(inc).toThrow(/include\(\)/);
   });
 
-  it("M-23: projections that already build valid SQL are unchanged (exclusion, nothing selectable)", () => {
+  it("M-23: projections that already build valid SQL are unchanged (nothing selectable)", () => {
     const cols = ["ID", "N", "MGR"];
     const build = (anchor: ReturnType<typeof c.find>) => withRecursiveCTE(db, "org", { anchor, recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(cols).sql;
     const base = build(c.find({ MGR: null }));
-    for (const p of [{ N: 0 }, { ID: 1, N: 0 }, { ID: true }, {}, { ID: 1, K: { $subquery: { collection: "T_U" } }, N: 0 }])
+    // Exclusions now drop their columns (see the exclusion test below).
+    for (const p of [{ ID: true }, {}])
       expect(build(c.find({ MGR: null }).project(p as never))).toBe(base);
   });
 
   // Plain find() honours an exclusion (SELECT * then the excluded keys deleted from every row);
   // the recursive CTE ignored it and returned the excluded column on every level.
-  it("DEFECT: an exclusion project() on the anchor drops those columns, as plain find() does", () => {
+  it("an exclusion project() on the anchor drops those columns, as plain find() does", () => {
     const cols = ["ID", "N", "MGR"];
     const build = (p: Record<string, unknown>) =>
       withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(p as never), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(cols);
@@ -1332,7 +1333,7 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
 
   // The unprojected anchor's SELECT list is put in with a string replacement, so "$&" / "$$"
   // inside a column name were read as replacement patterns ("$&" → the matched "SELECT * FROM").
-  it('DEFECT: "$&" / "$$" in a column name reach the unprojected anchor verbatim', () => {
+  it('"$&" / "$$" in a column name reach the unprojected anchor verbatim', () => {
     const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
     const sql = r._buildSQL(["ID", "MGR", "A$&B", "X$$Y"]).sql;
     expect(sql).toContain('SELECT t0."ID", t0."MGR", t0."A$&B", t0."X$$Y", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL');
@@ -1341,7 +1342,7 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
 
   // A projected anchor's CTE has only its columns + LVL: o."X" / ORDER BY "X" for any other
   // column is ORA-00904 at Oracle. Refuse it like joinOn / set keys (CTE_*_NOT_PROJECTED).
-  it("DEFECT: a projected anchor refuses $prior / sort on a column it does not carry (TypeError, not ORA-00904)", () => {
+  it("a projected anchor refuses $prior / sort on a column it does not carry (TypeError, not ORA-00904)", () => {
     const cols = ["ID", "MGR", "SALARY"];
     const rec = (project: Record<string, unknown>, extra: Record<string, unknown> = {}, joinOn: Record<string, string> = { MGR: "$org.ID" }) =>
       withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(project as never), recursive: { collection: "T_U", joinOn, ...extra } });

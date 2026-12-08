@@ -19,7 +19,9 @@
  *      recursively joins the table to itself using UNION ALL.
  *      Automatically adds a LVL (level/depth) column.
  *      The anchor may use an inclusion project() of table columns: the CTE then
- *      carries those columns (table order) plus LVL. A computed projection column
+ *      carries those columns (table order) plus LVL. An exclusion project() drops
+ *      those columns, as plain find() does. $prior.X, set, while and sort must
+ *      name carried columns (or LVL). A computed projection column
  *      ($subquery) or include() on the anchor throws a TypeError.
  *
  * USAGE:
@@ -245,8 +247,9 @@ class CTEResult {
 
 /**
  * The columns a recursive CTE carries, read from the anchor's projection.
- * No projection, an exclusion or nothing selectable: every table column, and the anchor's
- * SELECT * is rewritten as before (select = null). An inclusion of table columns: those
+ * No projection or nothing selectable: every table column. An exclusion: every table column
+ * but the excluded ones (as plain find() returns). Both keep select = null: the anchor's
+ * SELECT * is rewritten with the carried columns. An inclusion of table columns: those
  * columns in table order; select is the anchor's select list to replace. A computed column
  * or include() has no value on the recursive levels: TypeError.
  */
@@ -255,7 +258,9 @@ function _anchorShape(anchor: QueryBuilder, colNames: string[]): { cols: string[
   const projection = anchor._projection ?? null;
   const proj = buildProjection(projection);
   // Exclusion first: QueryBuilder resets an exclusion's select to *, even next to a $subquery.
-  if (proj.isExclusion || proj.columns === "*") return { cols: colNames, select: null };
+  // Plain find() then deletes the excluded keys from every row: the CTE carries the same columns.
+  if (proj.isExclusion) return { cols: colNames.filter((c) => !proj.excludedCols.includes(c)), select: null };
+  if (proj.columns === "*") return { cols: colNames, select: null };
   const entries = Object.entries(projection as Record<string, unknown>);
   // typeof null === "object": buildProjection selects null-valued keys, so they are rejected too.
   for (const [k, v] of entries) if (typeof v === "object") throw new TypeError(MSG.CTE_ANCHOR_COMPUTED(k));
@@ -311,6 +316,10 @@ class RecursiveCTEResult {
     // The columns the CTE carries: every table column, or the anchor's projected ones.
     const { cols, select } = _anchorShape(this._def.anchor, colNames);
     const projected = select !== null;
+    // The CTE carries fewer than all table columns (inclusion or exclusion): every parent-row
+    // reference (o."X") and ORDER BY key must name a carried column or LVL, else ORA-00904.
+    const restricted = cols.length < colNames.length || projected;
+    const carried = [...cols, "LVL"];
     const { anchor, recursive } = this._def;
     const allBinds: Record<string, unknown> = {};
 
@@ -323,7 +332,7 @@ class RecursiveCTEResult {
     const joinParts = Object.entries(recursive.joinOn)
       .map(([childCol, parentRef]) => {
         const parentCol = (parentRef as string).replace(`$${this._cteName}.`, "");
-        if (projected && !cols.includes(parentCol)) throw new TypeError(MSG.CTE_JOIN_NOT_PROJECTED(parentCol, cols));
+        if (restricted && !cols.includes(parentCol)) throw new TypeError(MSG.CTE_JOIN_NOT_PROJECTED(parentCol, cols));
         return `e.${quoteIdentifier(childCol)} = o.${quoteIdentifier(parentCol)}`;
       })
       .join(" AND ");
@@ -336,7 +345,12 @@ class RecursiveCTEResult {
     if (free && recursive.while === undefined) throw new Error(MSG.CTE_FREE_NEEDS_WHILE);
 
     // set / while: expressions over the parent ("$prior.X" → o."X") and child ("$X" → e."X") rows.
-    const resolve = (name: string) => (name.startsWith("prior.") ? `o.${quoteIdentifier(name.slice(6))}` : `e.${quoteIdentifier(name)}`);
+    const resolve = (name: string) => {
+      if (!name.startsWith("prior.")) return `e.${quoteIdentifier(name)}`;
+      const col = name.slice(6);
+      if (restricted && !carried.includes(col)) throw new TypeError(MSG.CTE_PRIOR_NOT_PROJECTED(col, cols));
+      return `o.${quoteIdentifier(col)}`;
+    };
     const set = recursive.set ?? {};
     for (const c of Object.keys(set))
       if (!cols.includes(c)) throw colNames.includes(c) ? new TypeError(MSG.CTE_SET_NOT_PROJECTED(c)) : new Error(MSG.CTE_SET_UNKNOWN_COLUMN(c, this._def.anchor.tableName));
@@ -350,14 +364,14 @@ class RecursiveCTEResult {
     // Object.hasOwn: a column named "constructor" / "toString" is not a set key.
     const recCols = cols.map((c) => (Object.hasOwn(set, c) ? compileExpression(set[c], allBinds, `rs${cols.indexOf(c)}_`, resolve) : `e.${quoteIdentifier(c)}`)).join(", ");
 
-    // Replace SELECT clause in anchor to use explicit columns + LVL. A projected anchor's
-    // select list is replaced literally (function form: "$$" / "$&" in a name stay as they are).
+    // Replace SELECT clause in anchor to use explicit columns + LVL. Both replacements use the
+    // function form: "$$" / "$&" in a column name stay as they are.
     const head = `SELECT ${anchorCols}, 1 AS "LVL" FROM`;
     const anchorWrapped = projected
       ? anchorSql.replace(`SELECT ${select} FROM`, () => head)
       : anchorSql.replace(
         /SELECT\s+(?:\S+\.\*)?\*?\s+FROM/i,
-        head,
+        () => head,
       );
 
     const recursiveSql = `SELECT ${recCols}, o."LVL" + 1 AS "LVL" FROM ${quoteIdentifier(recTable)} e JOIN ${quoteIdentifier(this._cteName)} o ON ${joinParts || "1=1"}${whereSql}`;
@@ -368,6 +382,8 @@ class RecursiveCTEResult {
     let selectSql = `SELECT ${outCols} FROM ${quoteIdentifier(this._cteName)}`;
 
     if (this._sort) {
+      if (restricted)
+        for (const col of Object.keys(this._sort)) if (!carried.includes(col)) throw new TypeError(MSG.CTE_SORT_NOT_PROJECTED(col, cols));
       const orderBy = Object.entries(this._sort)
         .map(
           ([col, dir]) => sortTerm(col, dir),
