@@ -201,6 +201,36 @@ describe("integration: CTEs and set operations", () => {
     expect(sent.filter((s) => !/USER_TAB_COLUMNS/.test(s))).toEqual([]);
   });
 
+  // Plain find() with every column excluded returns one empty object per row (SELECT * then
+  // every key deleted). The recursive CTE has nothing to carry but LVL: today a free recursion
+  // sends `SELECT , 1 AS "LVL" FROM …` to Oracle and a joinOn recursion reports an empty "()"
+  // column list. Both should be refused before the CTE is sent, naming the real cause.
+  it("DEFECT: an anchor exclusion of every MIRA_IQ_EMP column is refused before the CTE is sent", async () => {
+    const all = { ID: 0, NAME: 0, MANAGER_ID: 0, DEPT: 0, SALARY: 0 };
+    const runs: Array<[string, () => Promise<unknown>]> = [
+      ["free, while $prior.LVL", () => withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project(all as never), recursive: { collection: E, joinOn: {}, while: { $lt: ["$prior.LVL", 3] } } }).toArray()],
+      ["joinOn", () => withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project(all as never), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } }).toArray()],
+    ];
+    const sent: string[] = [];
+    const stop = onQuery((e) => sent.push(e.sql));
+    const got: Array<{ label: string; isTypeError: boolean; message: string }> = [];
+    try {
+      for (const [label, run] of runs) {
+        try {
+          await run();
+          got.push({ label, isTypeError: false, message: "resolved" });
+        } catch (e) {
+          got.push({ label, isTypeError: e instanceof TypeError, message: String((e as Error).message) });
+        }
+      }
+    } finally {
+      stop();
+    }
+    // The diff records what happens today (an Oracle error or the empty-list TypeError).
+    expect(got).toEqual(runs.map(([label]) => ({ label, isTypeError: true, message: expect.stringMatching(/projection leaves no table column to carry/) })));
+    expect(sent.filter((s) => !/USER_TAB_COLUMNS/.test(s))).toEqual([]);
+  });
+
   it("UNION / UNION ALL / INTERSECT / MINUS give set-correct results", async () => {
     const a = () => users.find({ CITY: "Manila" }).project({ NAME: 1 });
     const b = () => users.find({ STATUS: "active" }).project({ NAME: 1 });
