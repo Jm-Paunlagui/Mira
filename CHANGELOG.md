@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Thick mode: `stats()` and the health monitor's busy check could still freeze the process.** 4.0.0 read a Thick pool's `connectionsOpen` whenever none of Mira's own pool calls was in flight. OCI's background threads also hold the session pool's mutex: when idle sessions age out (`poolTimeout`) over a link that stopped answering, the logoff waits on the link with the mutex held, and the read blocked the JS thread for good (CI Thick jobs hung to their time limit; the native stacks show `kpuspConnAgeOut` threads and the main thread in `dpiPool_getOpenCount`). Thick mode now never reads the driver's counts. `connectionsInUse` is counted by Mira as before; `connectionsOpen` is now the estimate max(`connectionsInUse`, `poolMin`), and `countsApproximate: true` is always set in Thick mode. Thin mode is unchanged.
+
 ## [4.0.0] — 2026-12-08
 
 Theme: the typed API offers only what the runtime runs. Valid queries build the same SQL as in 3.2.0. See [MIGRATION-4.0](docs/MIGRATION-4.0.md) for what to search for in your code.
