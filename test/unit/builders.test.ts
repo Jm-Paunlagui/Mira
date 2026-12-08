@@ -1181,7 +1181,7 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     expect(withRecursiveCTE(db, "org", { anchor: dotStar as never, recursive: { collection: "X", joinOn: { M: "$org.ID" } } })._buildSQL(["ID"]).sql).toContain('SELECT t0."ID", 1 AS "LVL" FROM X');
   });
 
-  it("DEFECT: M-23: a projected anchor carries only its columns (table order) + LVL", () => {
+  it("M-23: a projected anchor carries only its columns (table order) + LVL", () => {
     const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project({ MGR: 1, ID: 1 }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
     expect(r._buildSQL(["ID", "N", "MGR"]).sql).toBe(
       'WITH "org" ("ID", "MGR", "LVL") AS (\n  SELECT t0."ID", t0."MGR", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL\n  UNION ALL\n  SELECT e."ID", e."MGR", o."LVL" + 1 AS "LVL" FROM "T_U" e JOIN "org" o ON e."MGR" = o."ID"\n)\nSELECT * FROM "org"',
@@ -1201,7 +1201,7 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     expect(g).not.toContain("INTEREST");
   });
 
-  it("DEFECT: M-23: anchors a recursive CTE cannot carry throw a TypeError before any SQL", () => {
+  it("M-23: anchors a recursive CTE cannot carry throw a TypeError before any SQL", () => {
     const build = (project: Record<string, unknown>, joinOn: Record<string, string> = { MGR: "$org.ID" }, set?: Record<string, unknown>) => () =>
       withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(project as never), recursive: { collection: "T_U", joinOn, ...(set ? { set } : {}) } })._buildSQL(["ID", "MGR"]);
     expect(build({ ID: 1, K: { $subquery: { collection: "T_U" } } })).toThrow(TypeError);
@@ -1228,7 +1228,7 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
       expect(build(c.find({ MGR: null }).project(p as never))).toBe(base);
   });
 
-  it("DEFECT: E2: table columns named like Object.prototype members are plain columns", () => {
+  it("E2: table columns named like Object.prototype members are plain columns", () => {
     const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
     expect(r._buildSQL(["ID", "MGR", "constructor", "toString", "__proto__"]).sql).toContain(
       'SELECT e."ID", e."MGR", e."constructor", e."toString", e."__proto__", o."LVL" + 1 AS "LVL"',

@@ -1453,6 +1453,8 @@ await withRecursiveCTE(db, "a", {
 
 `set` can only compute the anchor table's own columns. An empty `joinOn` must have a `while`; a `joinOn` recursion keeps Oracle's own cycle check, so looping data stops with ORA-32044 instead of running forever.
 
+**Projected anchor.** `anchor: employees.find({ MANAGER_ID: null }).project({ ID: 1, NAME: 1, MANAGER_ID: 1 })` carries only those columns (in table order) plus `LVL`; the recursive levels read the same columns. The parent column in `joinOn` and every `set` column must be projected (otherwise a `TypeError`); a `"$prior.X"` in `set` or `while` must name a projected column too (Oracle: `ORA-00904`). A computed projection (`$subquery`) or `include()` on the anchor throws a `TypeError`: neither has a value on the recursive levels. An exclusion projection (`{ SALARY: 0 }`) is not applied here: every column is returned. Before this release a projected anchor failed in Oracle with `ORA-01789: query block has incorrect number of result columns`.
+
 The anchor must be a table of your own schema with an upper-case name: Mira reads its columns from `USER_TAB_COLUMNS` (`TABLE_NAME = UPPER(name)`) because Oracle needs a column list on a recursive `WITH`. For a synonym, another schema's table or a quoted mixed-case name it finds none and throws a `TypeError` ("Found no columns for the anchor table …"); before 3.2 it sent a `WITH` Oracle refused with `ORA-32039`, `ORA-32488` or `ORA-01789`.
 
 ### Series (Row Generator)

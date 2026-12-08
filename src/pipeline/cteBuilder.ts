@@ -18,6 +18,9 @@
  *      For hierarchical/tree data. Starts with an anchor query, then
  *      recursively joins the table to itself using UNION ALL.
  *      Automatically adds a LVL (level/depth) column.
+ *      The anchor may use an inclusion project() of table columns: the CTE then
+ *      carries those columns (table order) plus LVL. A computed projection column
+ *      ($subquery) or include() on the anchor throws a TypeError.
  *
  * USAGE:
  *   // Regular CTE
@@ -47,7 +50,7 @@
 
 import type { DbConnection } from "../driver/db";
 import type { QueryBuilder } from "../core/QueryBuilder";
-import { quoteIdentifier, renameBinds, sortTerm } from "../shared/utils";
+import { buildProjection, quoteIdentifier, renameBinds, sortTerm } from "../shared/utils";
 import { buildAggregateSQL, compileExpression } from "./aggregatePipeline";
 import { oracleMongoWrapperMessages as MSG } from "../shared/messages";
 
@@ -96,7 +99,9 @@ function withCTE(db: import("../driver/db").WrapperDb, cteDefs: Record<string, Q
  * @param {Object} db - db handle from mira.db()
  * @param {string} cteName - Name for the recursive CTE
  * @param {Object} def - Recursive definition
- * @param {QueryBuilder} def.anchor - The starting query (root nodes)
+ * @param {QueryBuilder} def.anchor - The starting query (root nodes). An inclusion `project()` of
+ *                                     table columns makes the CTE carry those columns (table order)
+ *                                     plus LVL; a computed projection column or `include()` throws a TypeError.
  * @param {Object} def.recursive - How to recurse: { collection, joinOn }
  * @param {string} def.recursive.collection - Table to recurse into
  * @param {Object} def.recursive.joinOn - Join conditions using "$cteName.col" references
@@ -239,6 +244,27 @@ class CTEResult {
 }
 
 /**
+ * The columns a recursive CTE carries, read from the anchor's projection.
+ * No projection, an exclusion or nothing selectable: every table column, and the anchor's
+ * SELECT * is rewritten as before (select = null). An inclusion of table columns: those
+ * columns in table order; select is the anchor's select list to replace. A computed column
+ * or include() has no value on the recursive levels: TypeError.
+ */
+function _anchorShape(anchor: QueryBuilder, colNames: string[]): { cols: string[]; select: string | null } {
+  if ((anchor._includes?.length ?? 0) > 0) throw new TypeError(MSG.CTE_ANCHOR_INCLUDE(anchor.tableName));
+  const projection = anchor._projection ?? null;
+  const proj = buildProjection(projection);
+  // Exclusion first: QueryBuilder resets an exclusion's select to *, even next to a $subquery.
+  if (proj.isExclusion || proj.columns === "*") return { cols: colNames, select: null };
+  const entries = Object.entries(projection as Record<string, unknown>);
+  // typeof null === "object": buildProjection selects null-valued keys, so they are rejected too.
+  for (const [k, v] of entries) if (typeof v === "object") throw new TypeError(MSG.CTE_ANCHOR_COMPUTED(k));
+  const keys = entries.filter(([, v]) => v === 1).map(([k]) => k);
+  for (const k of keys) if (!colNames.includes(k)) throw new TypeError(MSG.CTE_PROJECT_UNKNOWN_COLUMN(k, anchor.tableName));
+  return { cols: colNames.filter((c) => keys.includes(c)), select: proj.columns };
+}
+
+/**
  * Chainable result for recursive CTEs.
  *
  * Adds a LVL column automatically (depth in the tree: 1 = root, 2 = child, etc.).
@@ -282,6 +308,9 @@ class RecursiveCTEResult {
     // No columns (a synonym, another schema's table, a quoted mixed-case name): the old wildcard
     // fallback cannot run on any Oracle version, so say what is wrong before sending anything.
     if (colNames.length === 0) throw new TypeError(MSG.CTE_NO_COLUMNS(this._def.anchor.tableName));
+    // The columns the CTE carries: every table column, or the anchor's projected ones.
+    const { cols, select } = _anchorShape(this._def.anchor, colNames);
+    const projected = select !== null;
     const { anchor, recursive } = this._def;
     const allBinds: Record<string, unknown> = {};
 
@@ -294,6 +323,7 @@ class RecursiveCTEResult {
     const joinParts = Object.entries(recursive.joinOn)
       .map(([childCol, parentRef]) => {
         const parentCol = (parentRef as string).replace(`$${this._cteName}.`, "");
+        if (projected && !cols.includes(parentCol)) throw new TypeError(MSG.CTE_JOIN_NOT_PROJECTED(parentCol, cols));
         return `e.${quoteIdentifier(childCol)} = o.${quoteIdentifier(parentCol)}`;
       })
       .join(" AND ");
@@ -308,27 +338,33 @@ class RecursiveCTEResult {
     // set / while: expressions over the parent ("$prior.X" → o."X") and child ("$X" → e."X") rows.
     const resolve = (name: string) => (name.startsWith("prior.") ? `o.${quoteIdentifier(name.slice(6))}` : `e.${quoteIdentifier(name)}`);
     const set = recursive.set ?? {};
-    for (const c of Object.keys(set)) if (!colNames.includes(c)) throw new Error(MSG.CTE_SET_UNKNOWN_COLUMN(c, this._def.anchor.tableName));
+    for (const c of Object.keys(set))
+      if (!cols.includes(c)) throw colNames.includes(c) ? new TypeError(MSG.CTE_SET_NOT_PROJECTED(c)) : new Error(MSG.CTE_SET_UNKNOWN_COLUMN(c, this._def.anchor.tableName));
     const whereSql = recursive.while === undefined ? "" : ` WHERE ${compileExpression(recursive.while, allBinds, "rw_", resolve, true)}`;
 
     // Explicit column names: Oracle requires a column alias list on a recursive WITH
     // (ORA-32039 / ORA-32488 / ORA-01789 without one).
-    const anchorCols = colNames
+    const anchorCols = cols
       .map((c) => `t0.${quoteIdentifier(c)}`)
       .join(", ");
-    const recCols = colNames.map((c) => (c in set ? compileExpression(set[c], allBinds, `rs${colNames.indexOf(c)}_`, resolve) : `e.${quoteIdentifier(c)}`)).join(", ");
+    // Object.hasOwn: a column named "constructor" / "toString" is not a set key.
+    const recCols = cols.map((c) => (Object.hasOwn(set, c) ? compileExpression(set[c], allBinds, `rs${cols.indexOf(c)}_`, resolve) : `e.${quoteIdentifier(c)}`)).join(", ");
 
-    // Replace SELECT clause in anchor to use explicit columns + LVL
-    const anchorWrapped = anchorSql.replace(
-      /SELECT\s+(?:\S+\.\*)?\*?\s+FROM/i,
-      `SELECT ${anchorCols}, 1 AS "LVL" FROM`,
-    );
+    // Replace SELECT clause in anchor to use explicit columns + LVL. A projected anchor's
+    // select list is replaced literally (function form: "$$" / "$&" in a name stay as they are).
+    const head = `SELECT ${anchorCols}, 1 AS "LVL" FROM`;
+    const anchorWrapped = projected
+      ? anchorSql.replace(`SELECT ${select} FROM`, () => head)
+      : anchorSql.replace(
+        /SELECT\s+(?:\S+\.\*)?\*?\s+FROM/i,
+        head,
+      );
 
     const recursiveSql = `SELECT ${recCols}, o."LVL" + 1 AS "LVL" FROM ${quoteIdentifier(recTable)} e JOIN ${quoteIdentifier(this._cteName)} o ON ${joinParts || "1=1"}${whereSql}`;
 
     const cycle = free ? ` CYCLE "LVL" SET "MIRA_CYCLE$" TO 'Y' DEFAULT 'N'` : "";
     // Only the table's columns and LVL (never the cycle mark).
-    const outCols = free ? [...colNames, "LVL"].map((c) => quoteIdentifier(c)).join(", ") : "*";
+    const outCols = free ? [...cols, "LVL"].map((c) => quoteIdentifier(c)).join(", ") : "*";
     let selectSql = `SELECT ${outCols} FROM ${quoteIdentifier(this._cteName)}`;
 
     if (this._sort) {
@@ -347,12 +383,12 @@ class RecursiveCTEResult {
     }
 
     // Oracle requires a column alias list for recursive CTEs
-    const cteColList = ` (${colNames.map((c) => quoteIdentifier(c)).join(", ")}, "LVL")`;
+    const cteColList = ` (${cols.map((c) => quoteIdentifier(c)).join(", ")}, "LVL")`;
 
     const body = `\n  ${anchorWrapped}\n  UNION ALL\n  ${recursiveSql}\n`;
     const sql = `WITH ${quoteIdentifier(this._cteName)}${cteColList} AS (${body})${cycle}\n${selectSql}`;
 
-    return { sql, binds: allBinds, body, cycle };
+    return { sql, binds: allBinds, body, cycle, cols };
   }
 
   /** The anchor table's columns, in order (the recursive CTE needs an explicit column list). Empty for a synonym, another schema's table or a mixed-case name: _buildSQL then throws a TypeError. */
@@ -379,7 +415,7 @@ class RecursiveCTEResult {
     const own = renameBinds(built.body, built.binds, "rcte_");
     // The pipeline reads a plain view of the CTE (table columns + LVL, no cycle mark).
     const rowsAlias = `${this._cteName}_ROWS`;
-    const cols = [...colNames, "LVL"];
+    const cols = [...built.cols, "LVL"];
     const agg = buildAggregateSQL(rowsAlias, pipeline, this._db as never, "", undefined, [
       { alias: this._cteName, sql: own.sql, cols, suffix: built.cycle },
       { alias: rowsAlias, sql: `SELECT ${cols.map((c) => quoteIdentifier(c)).join(", ")} FROM ${quoteIdentifier(this._cteName)}` },

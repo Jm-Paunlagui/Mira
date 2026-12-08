@@ -113,7 +113,7 @@ describe("integration: withRecursiveCTE set / while / aggregate", () => {
 });
 
 describe("integration: withRecursiveCTE projected anchor / prototype-named columns", () => {
-  it("DEFECT: M-23: a projected free recursion carries only its columns", async () => {
+  it("M-23: a projected free recursion carries only its columns", async () => {
     const rows = await withRecursiveCTE(db, "G", {
       anchor: coll(L).find({}).project({ N: 1, BAL: 1 }),
       recursive: { collection: L, joinOn: {}, set: { N: { $add: ["$prior.N", 1] }, BAL: { $round: [{ $mul: ["$prior.BAL", 1.1] }, 2] } }, while: { $lt: ["$prior.N", 3] } },
@@ -124,14 +124,14 @@ describe("integration: withRecursiveCTE projected anchor / prototype-named colum
     expect(Object.keys(rows[0]).sort()).toEqual(["BAL", "LVL", "N"]);
   });
 
-  it("DEFECT: M-23: projecting every column in table order still needs LVL", async () => {
+  it("M-23: projecting every column in table order still needs LVL", async () => {
     const rows = await withRecursiveCTE(db, "X", { anchor: coll(B).find({ PARENT: "PIE" }).project({ PARENT: 1, CHILD: 1, QTY: 1 }), recursive: { collection: B, joinOn: { PARENT: "$X.CHILD" } } })
       .sort({ LVL: 1, CHILD: 1 })
       .toArray<Record<string, unknown>>();
     expect(rows.map((r) => [r.CHILD, Number(r.LVL)])).toEqual([["APPLE", 1], ["CRUST", 1], ["BUTTER", 2], ["FLOUR", 2]]);
   });
 
-  it("DEFECT: E2: a column named constructor is walked like any other", async () => {
+  it("E2: a column named constructor is walked like any other", async () => {
     const rows = await withRecursiveCTE(db, "P", { anchor: coll(P).find({ PARENT_ID: null }), recursive: { collection: P, joinOn: { PARENT_ID: "$P.ID" } } })
       .sort({ LVL: 1, ID: 1 })
       .toArray<Record<string, unknown>>();

@@ -35,7 +35,7 @@ This guide is for apps on 3.1.x. Search your code for the patterns in the last c
 - A bare filter `$subquery` (`{ SAL: { $subquery: { … } } }`) still builds `WHERE (SELECT * FROM …)`: it fails on Oracle 19c, and whether it fails on 23ai is unproven.
 - A scalar `$cond.if` (a string, `{}`), a scalar `$having` value (`{ t: 5 }`), a `Date` operand in a simple condition and a single-key `{ $gt: 5 }` are still read as before (`1=1`, ignored, or a column named `gt`). They are the next candidates for a clear error.
 - `$group` `_id: "R"` (a scalar without `$`) still groups by column `R`.
-- A recursive CTE whose anchor is a projected query (`find().project({ ID: 1 })`) still fails at Oracle with `ORA-01789`.
+- A recursive CTE whose anchor is a projected query (`find().project({ ID: 1 })`) still fails at Oracle with `ORA-01789`. Fixed after 4.0.0; see CHANGELOG.md [Unreleased].
 - Synonyms, other schemas and mixed-case names are still not supported by `withRecursiveCTE` (now a clear error).
 - `$lookup` `cross` / `natural` with an `on` array, and `self` with an `on` array, are unchanged.
 - Type-level changes (`$project` and `$group` typings, the typed API) are planned for 4.0.0.

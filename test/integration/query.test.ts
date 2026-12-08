@@ -156,7 +156,7 @@ describe("integration: CTEs and set operations", () => {
     expect(rows.map((r) => [r.NAME, r.LVL])).toEqual([["CEO", 1], ["CFO", 2], ["CTO", 2], ["Acct", 3], ["Dev1", 3], ["Dev2", 3]]);
   });
 
-  it("DEFECT: M-23: a projected anchor walks the org chart (ORA-01789 today)", async () => {
+  it("M-23: a projected anchor walks the org chart (was ORA-01789)", async () => {
     const rows = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project({ ID: 1, NAME: 1, MANAGER_ID: 1 }), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
       .sort({ LVL: 1, NAME: 1 })
       .toArray<Record<string, unknown>>();
