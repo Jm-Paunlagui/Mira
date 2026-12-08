@@ -126,7 +126,7 @@ describe("JSON columns: filters on paths", () => {
 
   it('W8f/g: an ordering comparison with null on a path or in $elemMatch is refused (a path returned the rows with NO value: { "DOC.vip": { $gt: null } } gave [3])', async () => {
     const nullOrder = (op: string, col: string) =>
-      new RegExp(`^(?=[\\s\\S]*${op.replace("$", "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col.replace(".", "\\.")}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+      new RegExp(`^(?=[\\s\\S]*${op.replace(/\$/g, "\\$")}(?![A-Za-z]))(?=[\\s\\S]*"${col.replace(".", "\\.")}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
     // Today: JSON_VALUE(...) IS NULL — document 3 (no vip) matches "vip > null".
     for (const op of ["$gt", "$gte", "$lt", "$lte"]) {
       await expect((async () => ids({ "DOC.vip": { [op]: null } }))()).rejects.toThrow(nullOrder(op, "DOC.vip"));
