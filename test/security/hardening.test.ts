@@ -232,7 +232,7 @@ describe("security: untrusted filters", () => {
   // CWE-117 / CWE-400: the unsupported-operator message echoes a caller-chosen key.
   // Field names are already JSON-quoted and capped (FIELD_NOT_OPERAND_INVALID); the
   // operator key must be too: no raw newline (log forging), no unbounded echo.
-  it("DEFECT: SECURITY: an unsupported operator key is echoed JSON-quoted and capped (≤ 64 chars), never raw", () => {
+  it("SECURITY: an unsupported operator key is echoed JSON-quoted and capped (≤ 64 chars), never raw", () => {
     const long = "$" + "x".repeat(299);
     const keys = [long, "$a\nDROP TABLE X; --", '$a"b'];
     const outcome = keys.flatMap((key) =>

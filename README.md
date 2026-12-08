@@ -758,6 +758,11 @@ await events.find({ at_tz: { $lt: { $now: { withTimeZone: true } } } }).toArray(
 // Pattern matching
 await users.find({ name: { $like: "J%" } }).toArray(); // SQL LIKE
 await users.find({ name: { $regex: "^J" } }).toArray(); // Regular expression
+await users.find({ name: { $regex: "^j", $options: "i" } }).toArray(); // $options needs a sibling $regex (alone: TypeError)
+
+// Compare with a correlated subquery: a $subquery is a value and must be compared
+await employees.find({ salary: { $gt: { $subquery: { collection: "employees", aggregate: "$avg", field: "salary", where: { dept: "$outer.dept" } } } } }).toArray();
+// { salary: { $subquery: … } } with no comparison throws a TypeError
 
 // Combine multiple conditions on the same field
 await users.find({ age: { $gte: 18, $lte: 65 } }).toArray();
