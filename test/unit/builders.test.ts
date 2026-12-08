@@ -159,13 +159,16 @@ describe("unit: parseFilter", () => {
   });
 
   it("field-level $not refuses an operand that is not a non-empty object of operators", () => {
-    for (const v of [5, "x", true, null, undefined, [1], new Date(0), /x/, {}, new (class X {})(), { $options: "i" }, { $else: 1 }]) {
+    for (const v of [5, "x", true, null, undefined, [1], new Date(0), /x/, {}, new (class X {})(), { $else: 1 }]) {
       const build = () => parseFilter({ A: { $not: v } });
       expect(build).toThrow(TypeError);
       expect(build).toThrow(/\$not on "A" takes an object of operators/);
     }
-    expect(() => parseFilter({ A: { $not: { B: 1 } } })).toThrow(/Unsupported operator: B/);
-    expect(() => parseFilter({ A: { $not: { $bogus: 1 } } })).toThrow(/Unsupported operator: \$bogus/);
+    // $options alone is refused one level down, by the $options-without-$regex check
+    expect(() => parseFilter({ A: { $not: { $options: "i" } } })).toThrow(TypeError);
+    expect(() => parseFilter({ A: { $not: { $options: "i" } } })).toThrow(/"A": \$options sets the flags of a sibling \$regex/);
+    expect(() => parseFilter({ A: { $not: { B: 1 } } })).toThrow(/Unsupported operator: "B"/);
+    expect(() => parseFilter({ A: { $not: { $bogus: 1 } } })).toThrow(/Unsupported operator: "\$bogus"/);
   });
 
   it("SECURITY: an operator name inherited from Object.prototype is refused, never spliced (CWE-1321)", () => {
@@ -258,12 +261,76 @@ describe("unit: parseFilter", () => {
     expect(parseFilter({ UID: "$outer.ID" })).toEqual({ whereClause: 'WHERE "UID" = :where_UID_0', binds: { where_UID_0: "$outer.ID" } });
   });
 
-  it("correlated $subquery: as comparison operand and standalone, with $outer and literal binds", () => {
+  it("correlated $subquery: as comparison operand with $outer and literal binds; bare is refused", () => {
     const cmp = parseFilter({ SAL: { $gt: { $subquery: { collection: "E", aggregate: "$avg", field: "SAL", where: { DEPT: "$outer.DEPT", ACTIVE: 1 } } } } }, "t9");
     expect(cmp.whereClause).toBe('WHERE "SAL" > (SELECT AVG("SAL") FROM "E" WHERE "DEPT" = t9."DEPT" AND "ACTIVE" = :where_sub_ACTIVE_0)');
-    const bare = parseFilter({ SAL: { $subquery: { collection: "E" } } });
-    expect(bare.whereClause).toBe('WHERE (SELECT * FROM "E")');
-    expect(parseFilter({ SAL: { $subquery: { collection: "E", where: { D: "$outer.D" } } } }).whereClause).toContain('t0."D"');
+    expect(() => parseFilter({ SAL: { $subquery: { collection: "E" } } })).toThrow(/"SAL": a \$subquery is a value, not a condition/);
+    expect(parseFilter({ SAL: { $eq: { $subquery: { collection: "E", where: { D: "$outer.D" } } } } }).whereClause).toContain('t0."D"');
+  });
+
+  // M-07: a field-level $subquery with no comparison operator used to emit the
+  // subquery ITSELF as a condition. 19c: ORA-00936 (SELECT * shape: ORA-00913);
+  // 23ai accepted a scalar one as a BOOLEAN and returned rows without comparing
+  // the field. Every wrapper that reached it is now a TypeError naming the field.
+  it("M-07: a bare field-level $subquery is refused with a TypeError, in every wrapper", () => {
+    const sq = { collection: "E" };
+    const agg = { collection: "E", aggregate: "$max", field: "S" };
+    const shapes: Array<[Record<string, unknown>, string]> = [
+      [{ A: { $subquery: sq } }, "A"],
+      [{ A: { $subquery: agg } }, "A"],
+      [{ A: { $not: { $subquery: agg } } }, "A"],
+      [{ A: { $gt: 1, $subquery: sq } }, "A"],
+      [{ $not: { A: { $subquery: sq } } }, "A"],
+      [{ $and: [{ A: { $subquery: sq } }] }, "A"],
+      [{ $or: [{ A: { $subquery: sq } }, { B: 1 }] }, "A"],
+      [{ $nor: [{ A: { $subquery: sq } }] }, "A"],
+      [{ A: { $case: [{ when: { B: { $subquery: sq } }, then: 1 }] } }, "B"],
+      [{ A: { $subquery: { collection: "E", where: { D: "$outer.D", X: 1 } } } }, "A"],
+      [{ A: { $subquery: null } }, "A"], // used to reach the engine and fail there
+      [{ A: { $subquery: "E" } }, "A"],
+      [{ ["x".repeat(300)]: { $subquery: sq } }, "x".repeat(128)], // field name capped
+    ];
+    for (const [f, field] of shapes) {
+      let err: unknown;
+      try { parseFilter(f); } catch (e) { err = e; }
+      expect(err).toBeInstanceOf(TypeError);
+      const msg = (err as Error).message;
+      expect(msg).toContain(`${JSON.stringify(field)}: a $subquery is a value, not a condition: compare it, e.g. { A: { $gt: { $subquery: … } } }`);
+      expect(msg).not.toContain("x".repeat(129));
+    }
+    // Not M-07: these never emitted a bare subquery.
+    expect(() => parseFilter({ $subquery: sq })).toThrow(/Unsupported operator: "collection"/); // top level: "$subquery" is read as a column name
+    expect(() => parseFilter({ "DOC.a": { $subquery: sq } })).toThrow(/\$subquery is not supported on a JSON path/);
+    expect(() => parseFilter({ DOC: { $elemMatch: { $subquery: sq } } })).toThrow(/\$subquery is not supported in \$elemMatch/);
+    expect(parseFilter({ A: { $eq: { $subquery: sq } } }).whereClause).toBe('WHERE "A" = (SELECT * FROM "E")'); // the supported comparison form
+  });
+
+  it("$options without a sibling $regex is refused (TypeError naming the field), never silently dropped", () => {
+    const V = "imq"; // a recognisable flags value: the message must not echo it
+    const cases: Record<string, unknown>[] = [
+      { A: { $options: V, $not: { $regex: "x" } } }, // was: NOT (REGEXP_LIKE("A", :b)) — case-SENSITIVE
+      { A: { $options: V } }, // was: "WHERE " — an empty WHERE clause
+      { $or: [{ A: { $options: V } }, { B: 1 }] }, // was: "WHERE ( OR "B" = :b)"
+      { A: { $options: V, $like: "x%" } }, // was: flags dropped
+      { A: { $options: V, $gt: 1 } }, // was: flags dropped
+    ];
+    const outcome = cases.map((f) => {
+      try {
+        return `no error: ${JSON.stringify(parseFilter(f))}`;
+      } catch (e) {
+        const msg = (e as Error).message;
+        return e instanceof TypeError && msg.includes('"A"') && msg.includes("$options") && !msg.includes(V) ? "TypeError" : `${(e as Error).constructor.name}: ${msg}`;
+      }
+    });
+    expect(outcome).toEqual(cases.map(() => "TypeError"));
+    // the sibling form stays valid
+    expect(parseFilter({ A: { $regex: "x", $options: V } }).whereClause).toBe('WHERE REGEXP_LIKE("A", :where_A_0, :where_A_opts_1)');
+    expect(parseFilter({ A: { $not: { $regex: "x", $options: V } } }).whereClause).toBe('WHERE NOT (REGEXP_LIKE("A", :where_A_0, :where_A_opts_1))');
+  });
+
+  it("$options present but undefined is no flags: builds exactly the SQL it built before (behaviour lock)", () => {
+    expect(parseFilter({ A: { $gt: 5, $options: undefined } })).toEqual(parseFilter({ A: { $gt: 5 } }));
+    expect(parseFilter({ A: { $gt: 5, $options: undefined } }).whereClause).toBe('WHERE "A" > :where_A_0');
   });
 
   it("$now: true, empty, minus/plus with every unit (database wall-clock time, no session time zone)", () => {
@@ -357,7 +424,7 @@ describe("unit: parseFilter", () => {
   });
 
   it("unknown operator throws; empty / null filter yields no WHERE", () => {
-    expect(() => parseFilter({ A: { $bogus: 1 } })).toThrow(/Unsupported operator: \$bogus/);
+    expect(() => parseFilter({ A: { $bogus: 1 } })).toThrow(/Unsupported operator: "\$bogus"/);
     expect(parseFilter({}).whereClause).toBe("");
     expect(parseFilter(null as never).whereClause).toBe("");
   });
@@ -514,17 +581,33 @@ describe("unit: aggregate pipeline", () => {
     expect(agg([{ $group: { _id: null, n: { $count: "*" } } }]).sql).toBe('SELECT COUNT(*) AS "N" FROM "T"');
   });
 
-  it("$having attaches to the preceding $group; every operator; scalar cond ignored", () => {
+  it("$having attaches to the preceding $group; every operator", () => {
     const { sql, binds } = agg([
       { $group: { _id: "$R", total: { $sum: "$A" } } },
-      { $having: { total: { $gt: 1, $gte: 2, $lt: 3, $lte: 4, $eq: 5, $ne: 6 }, OTHER: { $gt: 0 }, SKIP: 3 } },
+      { $having: { total: { $gt: 1, $gte: 2, $lt: 3, $lte: 4, $eq: 5, $ne: 6 }, OTHER: { $gt: 0 } } },
     ]);
     expect(sql).toContain('HAVING SUM("A") > :having_0 AND SUM("A") >= :having_1 AND SUM("A") < :having_2');
     expect(sql).toContain('"OTHER" > :having_6');
     expect(Object.keys(binds)).toHaveLength(7);
-    expect(agg([{ $group: { _id: "$R" } }, { $having: { X: 1 } }]).sql).not.toContain("HAVING");
+    expect(() => agg([{ $group: { _id: "$R" } }, { $having: { X: 1 } }])).toThrow(/takes an object of operators/);
     // $having not after a $group cannot be attached → refused
     expect(() => agg([{ $having: { X: { $gt: 1 } } }])).toThrow(/\$having must directly follow a \$group/);
+  });
+
+  it("SECURITY (CWE-1321): a $having key that names an inherited Object property is a plain column, not JS text", () => {
+    const group = { $group: { _id: "$R", total: { $sum: "$A" } } };
+    const r = agg([group, { $having: { constructor: { $gt: 1 } } }]);
+    expect(r.sql).toBe(`${agg([group]).sql} HAVING "CONSTRUCTOR" > :having_0`);
+    expect(r.sql).not.toContain("native code");
+    const p = agg([group, JSON.parse('{ "$having": { "__proto__": { "$gt": 1 } } }')]);
+    expect(p.sql).not.toContain("[object Object]");
+    expect(p.sql).toBe(`${agg([group]).sql} HAVING "__PROTO__" > :having_0`);
+  });
+
+  it("$having with an empty operator object on an alias builds exactly the SQL of the bare $group (behaviour lock)", () => {
+    const group = { $group: { _id: "$R", T: { $sum: "$A" } } };
+    expect(agg([group, { $having: { T: {} } }])).toEqual(agg([group]));
+    expect(agg([group, { $having: { T: {} } }]).sql).not.toContain("HAVING");
   });
 
   it("M-13: $having with an unknown operator throws TypeError", () => {
@@ -623,7 +706,7 @@ describe("unit: aggregate pipeline", () => {
           d: { $dateToString: { format: "YYYY'Q", date: "$D" } }, d2: { $dateToString: { date: "$D" } },
           cnd: { $cond: { if: { A: { $gte: 10 } }, then: "VIP", else: "$B" } },
           cnd2: { $cond: { if: { $A: 5 }, then: 1, else: 0 } },
-          cnd3: { $cond: { if: "nope", then: 1, else: 0 } },
+          cnd3: { $cond: { if: true, then: 1, else: 0 } },
           inl: { $ifNull: ["$N", "anon"] }, inl1: { $ifNull: "$N" },
           sz: { $size: "$ARR" },
           w: { $window: { fn: "ROW_NUMBER" } },
@@ -1181,6 +1264,149 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     expect(withRecursiveCTE(db, "org", { anchor: dotStar as never, recursive: { collection: "X", joinOn: { M: "$org.ID" } } })._buildSQL(["ID"]).sql).toContain('SELECT t0."ID", 1 AS "LVL" FROM X');
   });
 
+  it("M-23: a projected anchor carries only its columns (table order) + LVL", () => {
+    const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project({ MGR: 1, ID: 1 }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
+    expect(r._buildSQL(["ID", "N", "MGR"]).sql).toBe(
+      'WITH "org" ("ID", "MGR", "LVL") AS (\n  SELECT t0."ID", t0."MGR", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL\n  UNION ALL\n  SELECT e."ID", e."MGR", o."LVL" + 1 AS "LVL" FROM "T_U" e JOIN "org" o ON e."MGR" = o."ID"\n)\nSELECT * FROM "org"',
+    );
+    // every column, in table order, still needs LVL
+    expect(
+      withRecursiveCTE(db, "org", { anchor: c.find({}).project({ ID: 1, MGR: 1 }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(["ID", "MGR"]).sql,
+    ).toContain('SELECT t0."ID", t0."MGR", 1 AS "LVL" FROM "T_U" t0');
+    // free recursion with set + while, projected
+    const g = withRecursiveCTE(db, "g", {
+      anchor: c.find({}).project({ N: 1, BAL: 1 }),
+      recursive: { collection: "T_U", joinOn: {}, set: { N: { $add: ["$prior.N", 1] }, BAL: "$prior.BAL" }, while: { $lt: ["$prior.N", 3] } },
+    })._buildSQL(["N", "BAL", "INTEREST"]).sql;
+    expect(g).toContain('WITH "g" ("N", "BAL", "LVL") AS (');
+    expect(g).toContain('SELECT t0."N", t0."BAL", 1 AS "LVL" FROM "T_U" t0');
+    expect(g).toContain('SELECT "N", "BAL", "LVL" FROM "g"');
+    expect(g).not.toContain("INTEREST");
+  });
+
+  it("M-23: anchors a recursive CTE cannot carry throw a TypeError before any SQL", () => {
+    const build = (project: Record<string, unknown>, joinOn: Record<string, string> = { MGR: "$org.ID" }, set?: Record<string, unknown>) => () =>
+      withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(project as never), recursive: { collection: "T_U", joinOn, ...(set ? { set } : {}) } })._buildSQL(["ID", "MGR"]);
+    expect(build({ ID: 1, K: { $subquery: { collection: "T_U" } } })).toThrow(TypeError);
+    expect(build({ ID: 1, K: { $subquery: { collection: "T_U" } } })).toThrow(/anchor project\(\)\."K"/);
+    expect(build({ ID: 1, K: null })).toThrow(TypeError);
+    expect(build({ ID: 1, K: null })).toThrow(/anchor project\(\)\."K"/);
+    expect(build({ id: 1 })).toThrow(TypeError);
+    expect(build({ id: 1 })).toThrow(/project\(\)\."id": T_U has no such column/);
+    expect(build({ ID: 1 }, { MGR: "$org.MGR" })).toThrow(TypeError);
+    expect(build({ ID: 1 }, { MGR: "$org.MGR" })).toThrow(/joinOn uses the parent's "MGR"/);
+    expect(build({ ID: 1 }, { MGR: "$org.ID" }, { MGR: "$prior.MGR" })).toThrow(TypeError);
+    expect(build({ ID: 1 }, { MGR: "$org.ID" }, { MGR: "$prior.MGR" })).toThrow(/set\."MGR": the anchor's project\(\) leaves/);
+    const withInclude = { tableName: "T_U", _projection: null, _includes: [{ name: "x" }], _buildSQL: () => ({ sql: "SELECT t0.* FROM X t0", binds: {} }) };
+    const inc = () => withRecursiveCTE(db, "org", { anchor: withInclude as never, recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(["ID", "MGR"]);
+    expect(inc).toThrow(TypeError);
+    expect(inc).toThrow(/include\(\)/);
+  });
+
+  it("M-23: projections that already build valid SQL are unchanged (nothing selectable)", () => {
+    const cols = ["ID", "N", "MGR"];
+    const build = (anchor: ReturnType<typeof c.find>) => withRecursiveCTE(db, "org", { anchor, recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(cols).sql;
+    const base = build(c.find({ MGR: null }));
+    // Exclusions now drop their columns (see the exclusion test below).
+    for (const p of [{ ID: true }, {}])
+      expect(build(c.find({ MGR: null }).project(p as never))).toBe(base);
+  });
+
+  // Plain find() honours an exclusion (SELECT * then the excluded keys deleted from every row);
+  // the recursive CTE ignored it and returned the excluded column on every level.
+  it("an exclusion project() on the anchor drops those columns, as plain find() does", () => {
+    const cols = ["ID", "N", "MGR"];
+    const build = (p: Record<string, unknown>) =>
+      withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(p as never), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } })._buildSQL(cols);
+    // Exclusion (with or without inclusion / computed keys next to it): plain find() returns every column but N.
+    for (const p of [{ N: 0 }, { ID: 1, N: 0 }, { ID: 1, K: { $subquery: { collection: "T_U" } }, N: 0 }]) {
+      const b = build(p);
+      expect(b.cols).toEqual(["ID", "MGR"]);
+      expect(b.sql).toContain('WITH "org" ("ID", "MGR", "LVL") AS (');
+      expect(b.sql).toContain('SELECT t0."ID", t0."MGR", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL');
+      expect(b.sql).toContain('SELECT e."ID", e."MGR", o."LVL" + 1 AS "LVL" FROM "T_U" e JOIN "org" o ON e."MGR" = o."ID"');
+      expect(b.sql).not.toContain('"N"');
+    }
+    // Nothing selectable: plain find() returns every column, so the CTE carries every column.
+    for (const p of [{ ID: true }, {}]) expect(build(p).cols).toEqual(cols);
+  });
+
+  // An exclusion that removes every table column leaves the CTE nothing to carry but LVL.
+  // Before, a free recursion built `WITH "org" (, "LVL") AS ( SELECT , 1 AS "LVL" FROM …` (invalid
+  // SQL sent to Oracle), and a joinOn recursion threw CTE_JOIN_NOT_PROJECTED with an empty
+  // column list "()". Both now say the anchor's projection leaves no table column to carry.
+  it("an anchor exclusion that removes every table column throws a TypeError before any SQL", () => {
+    const cols = ["ID", "MGR", "N"];
+    const all = { ID: 0, MGR: 0, N: 0 };
+    const rec = (project: Record<string, unknown>, recursive: Record<string, unknown>) => () =>
+      withRecursiveCTE(db, "org", { anchor: c.find({}).project(project as never), recursive: { collection: "T_U", ...recursive } as never })._buildSQL(cols);
+    const cases: Array<[string, () => unknown]> = [
+      ["free, while $prior.LVL", rec(all, { joinOn: {}, while: { $lt: ["$prior.LVL", 3] } })],
+      ["free, while child column", rec(all, { joinOn: {}, while: { $lt: ["$N", 3] } })],
+      ["free, plus a key that is no column", rec({ ...all, ZZ: 0 }, { joinOn: {}, while: { $lt: ["$prior.LVL", 3] } })],
+      ["joinOn", rec(all, { joinOn: { MGR: "$org.ID" } })],
+    ];
+    const got = cases.map(([label, f]) => {
+      try {
+        return { label, sql: (f() as { sql: string }).sql, isTypeError: false, message: "built SQL" };
+      } catch (e) {
+        return { label, sql: null, isTypeError: e instanceof TypeError, message: String((e as Error).message) };
+      }
+    });
+    expect(got).toEqual(cases.map(([label]) => ({ label, sql: null, isTypeError: true, message: expect.stringMatching(/projection leaves no table column to carry/) })));
+  });
+
+  // The unprojected anchor's SELECT list is put in with a string replacement, so "$&" / "$$"
+  // inside a column name were read as replacement patterns ("$&" → the matched "SELECT * FROM").
+  it('"$&" / "$$" in a column name reach the unprojected anchor verbatim', () => {
+    const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
+    const sql = r._buildSQL(["ID", "MGR", "A$&B", "X$$Y"]).sql;
+    expect(sql).toContain('SELECT t0."ID", t0."MGR", t0."A$&B", t0."X$$Y", 1 AS "LVL" FROM "T_U" t0 WHERE "MGR" IS NULL');
+    expect(sql).not.toContain("ASELECT");
+  });
+
+  // A projected anchor's CTE has only its columns + LVL: o."X" / ORDER BY "X" for any other
+  // column is ORA-00904 at Oracle. Refuse it like joinOn / set keys (CTE_*_NOT_PROJECTED).
+  it("a projected anchor refuses $prior / sort on a column it does not carry (TypeError, not ORA-00904)", () => {
+    const cols = ["ID", "MGR", "SALARY"];
+    const rec = (project: Record<string, unknown>, extra: Record<string, unknown> = {}, joinOn: Record<string, string> = { MGR: "$org.ID" }) =>
+      withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }).project(project as never), recursive: { collection: "T_U", joinOn, ...extra } });
+    const P = { ID: 1, MGR: 1 };
+    const refused: Array<[string, () => unknown]> = [
+      ["set $prior", () => rec(P, { set: { MGR: "$prior.SALARY" } })._buildSQL(cols)],
+      ["set nested $prior", () => rec(P, { set: { MGR: { $add: ["$prior.SALARY", 1] } } })._buildSQL(cols)],
+      ["while $prior", () => rec(P, { while: { $lt: ["$prior.SALARY", 5] } })._buildSQL(cols)],
+      ["free while $prior", () => rec(P, { while: { $lt: ["$prior.SALARY", 5] } }, {})._buildSQL(cols)],
+      ["sort", () => rec(P).sort({ LVL: 1, SALARY: 1 })._buildSQL(cols)],
+      ["exclusion + sort", () => rec({ SALARY: 0 }).sort({ SALARY: 1 })._buildSQL(cols)],
+      ["exclusion + while $prior", () => rec({ SALARY: 0 }, { while: { $lt: ["$prior.SALARY", 5] } })._buildSQL(cols)],
+    ];
+    for (const [label, f] of refused) {
+      let err: unknown = null;
+      try {
+        f();
+      } catch (e) {
+        err = e;
+      }
+      expect({ label, isTypeError: err instanceof TypeError }).toEqual({ label, isTypeError: true });
+      expect(String((err as Error).message)).toContain("SALARY");
+    }
+    // Still allowed: LVL, projected columns, and the child row's own columns ("$X" → e."X", the table).
+    expect(rec(P, { while: { $lt: ["$prior.LVL", 5] } })._buildSQL(cols).sql).toContain('WHERE o."LVL" < :rw_');
+    expect(rec(P, { while: { $lt: ["$prior.ID", 5] }, set: { MGR: "$prior.MGR" } })._buildSQL(cols).sql).toContain('WHERE o."ID" < :rw_');
+    expect(rec(P, { while: { $lt: ["$SALARY", 5] } })._buildSQL(cols).sql).toContain('WHERE e."SALARY" < :rw_');
+    expect(rec(P).sort({ LVL: 1, ID: -1 })._buildSQL(cols).sql).toContain('ORDER BY "LVL" ASC, "ID" DESC');
+  });
+
+  it("E2: table columns named like Object.prototype members are plain columns", () => {
+    const r = withRecursiveCTE(db, "org", { anchor: c.find({ MGR: null }), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" } } });
+    expect(r._buildSQL(["ID", "MGR", "constructor", "toString", "__proto__"]).sql).toContain(
+      'SELECT e."ID", e."MGR", e."constructor", e."toString", e."__proto__", o."LVL" + 1 AS "LVL"',
+    );
+    const s = withRecursiveCTE(db, "org", { anchor: c.find({}), recursive: { collection: "T_U", joinOn: { MGR: "$org.ID" }, set: { toString: "$prior.toString" } } })._buildSQL(["ID", "MGR", "toString"]).sql;
+    expect(s).toContain('o."toString", o."LVL" + 1');
+  });
+
   it("set operations: UNION / UNION ALL / INTERSECT / MINUS, bind remapping, sort/skip/limit", () => {
     const u = OracleCollection.union(c.find({ A: 1 }), c.find({ A: 2 }));
     const { sql, binds } = u._buildSQL();
@@ -1231,5 +1457,78 @@ describe("unit: CTE / set-operation SQL (no execution)", () => {
     expect(() => u().limit("1 ROWS ONLY --" as never)).toThrow(TypeError);
     expect(() => u().skip(-1)).toThrow(TypeError);
     expect(u().skip(2).limit(3)._buildSQL().sql).toMatch(/OFFSET 2 ROWS FETCH FIRST 3 ROWS ONLY$/);
+  });
+});
+
+describe("unit: parseFilter ordering comparison with null (W8)", () => {
+  /** Ordering operators: a comparison with NULL through any of them is never true in SQL. */
+  const ORDERING = ["$gt", "$gte", "$lt", "$lte"] as const;
+  /** A non-null operand beside the null: it must never be echoed in the refusal. */
+  const SENTINEL = 987654;
+  const esc = (s: string) => s.replace(/[$.*+?^()[\]{}|\\]/g, "\\$&");
+  /** The refusal W8 asks for: names the operator (not a longer one: $gt is not $gte) and the quoted field, and says null. */
+  const nullOrder = (op: string, col: string) =>
+    new RegExp(`^(?=[\\s\\S]*${esc(op)}(?![A-Za-z]))(?=[\\s\\S]*"${esc(col)}[^"]*")(?=[\\s\\S]*\\bnull\\b)`, "i");
+  /** Asserts f throws a TypeError whose message matches nullOrder(op, col) and holds no SENTINEL; label names the shape on failure. */
+  const refusesNull = (label: string, f: () => unknown, op: string, col: string) => {
+    let err: unknown;
+    try {
+      f();
+    } catch (e) {
+      err = e;
+    }
+    expect([label, err instanceof TypeError ? "TypeError" : `no TypeError (${err === undefined ? "built SQL" : String(err)})`]).toEqual([label, "TypeError"]);
+    expect([label, (err as Error).message]).toEqual([label, expect.stringMatching(nullOrder(op, col))]);
+    expect([label, (err as Error).message.includes(String(SENTINEL))]).toEqual([label, false]);
+  };
+
+  it('W8d: { COL: { $gt | $gte | $lt | $lte: null } } throws TypeError naming the operator and "COL" — bare, beside another bound, under $not / $or / $and (was "COL" > :where_COL_0 bound to NULL: never true)', () => {
+    for (const op of ORDERING) {
+      refusesNull(`bare ${op}`, () => parseFilter({ A: { [op]: null } }), op, "A");
+      refusesNull(`${op} beside a bound`, () => parseFilter({ A: { $gte: SENTINEL, [op]: null } }), op, "A");
+      refusesNull(`field $not ${op}`, () => parseFilter({ A: { $not: { [op]: null } } }), op, "A");
+      refusesNull(`top-level $not ${op}`, () => parseFilter({ $not: { A: { [op]: null } } }), op, "A");
+      refusesNull(`$or ${op}`, () => parseFilter({ $or: [{ B: SENTINEL }, { A: { [op]: null } }] }), op, "A");
+      refusesNull(`$and ${op}`, () => parseFilter({ $and: [{ B: SENTINEL }, { A: { [op]: null } }] }), op, "A");
+    }
+  });
+
+  it("W8e: $between / $notBetween with a null bound throws TypeError naming the operator and the field (was BETWEEN :min AND :max with NULL bound: >= NULL / <= NULL)", () => {
+    for (const op of ["$between", "$notBetween"]) {
+      refusesNull(`${op} [null, x]`, () => parseFilter({ A: { [op]: [null, SENTINEL] } }), op, "A");
+      refusesNull(`${op} [x, null]`, () => parseFilter({ A: { [op]: [SENTINEL, null] } }), op, "A");
+      refusesNull(`${op} [null, null]`, () => parseFilter({ A: { [op]: [null, null] } }), op, "A");
+      refusesNull(`field $not ${op}`, () => parseFilter({ A: { $not: { [op]: [null, SENTINEL] } } }), op, "A");
+    }
+  });
+
+  it('W8f: a JSON path { "DOC.x": { $gt | $gte | $lt | $lte: null } } / $between with a null bound throws TypeError (was JSON_VALUE(...) IS NULL: rows with no value matched an ordering comparison)', () => {
+    for (const op of ORDERING) refusesNull(`JSON path ${op}`, () => parseFilter({ "DOC.x": { [op]: null } }), op, "DOC.x");
+    refusesNull("JSON path $between [null, x]", () => parseFilter({ "DOC.x": { $between: [null, SENTINEL] } }), "$between", "DOC.x");
+    refusesNull("JSON path $between [x, null]", () => parseFilter({ "DOC.x": { $between: [SENTINEL, null] } }), "$between", "DOC.x");
+  });
+
+  it("W8g: $elemMatch { $gt | $gte | $lt | $lte: null } (scalars or an element field) throws TypeError (was ?(@ > null) in the JSON path filter)", () => {
+    for (const op of ORDERING) {
+      refusesNull(`$elemMatch scalar ${op}`, () => parseFilter({ TAGS: { $elemMatch: { [op]: null } } }), op, "TAGS");
+      refusesNull(`$elemMatch field ${op}`, () => parseFilter({ ITEMS: { $elemMatch: { qty: { [op]: null } } } }), op, "ITEMS");
+    }
+  });
+
+  it("W8: behaviour lock: null equality stays IS [NOT] NULL on columns, paths and $elemMatch; non-null ordering operands still bind", () => {
+    expect(parseFilter({ A: null }).whereClause).toBe('WHERE "A" IS NULL');
+    expect(parseFilter({ A: { $eq: null } }).whereClause).toBe('WHERE "A" IS NULL');
+    expect(parseFilter({ A: { $ne: null } }).whereClause).toBe('WHERE "A" IS NOT NULL');
+    expect(parseFilter({ "DOC.x": { $eq: null } }).whereClause).toBe(`WHERE JSON_VALUE("DOC", '$.x' RETURNING VARCHAR2(4000)) IS NULL`);
+    expect(parseFilter({ "DOC.x": { $ne: null } }).whereClause).toBe(`WHERE JSON_VALUE("DOC", '$.x' RETURNING VARCHAR2(4000)) IS NOT NULL`);
+    expect(parseFilter({ ITEMS: { $elemMatch: { qty: { $eq: null } } } }).whereClause).toBe(`WHERE JSON_EXISTS("ITEMS", '$[*]?(@.qty == null)')`);
+    for (const op of ORDERING) {
+      const r = parseFilter({ A: { [op]: 0 } });
+      expect(r.whereClause).toMatch(/^WHERE "A" [<>]=? :where_A_0$/);
+      expect(r.binds.where_A_0).toBe(0);
+    }
+    const b = parseFilter({ A: { $between: [0, 1] } });
+    expect(b.whereClause).toBe('WHERE "A" BETWEEN :where_A_min_0 AND :where_A_max_1');
+    expect(b.binds).toEqual({ where_A_min_0: 0, where_A_max_1: 1 });
   });
 });

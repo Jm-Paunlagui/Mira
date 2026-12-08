@@ -228,6 +228,27 @@ describe("security: untrusted filters", () => {
     expect(() => sanitizeFilter({ NAME: { $not: { $ne: "x" } } })).toThrow(/"NAME": an object/);
     expect(() => sanitizeFilter({ $not: { NAME: "x" } })).toThrow(/operators are not accepted/);
   });
+
+  // CWE-117 / CWE-400: the unsupported-operator message echoes a caller-chosen key.
+  // Field names are already JSON-quoted and capped (FIELD_NOT_OPERAND_INVALID); the
+  // operator key must be too: no raw newline (log forging), no unbounded echo.
+  it("SECURITY: an unsupported operator key is echoed JSON-quoted and capped (≤ 64 chars), never raw", () => {
+    const long = "$" + "x".repeat(299);
+    const keys = [long, "$a\nDROP TABLE X; --", '$a"b'];
+    const outcome = keys.flatMap((key) =>
+      [{ A: { [key]: 1 } }, { A: { $not: { [key]: 1 } } }].map((f) => {
+        let msg = "";
+        try { parseFilter(f); } catch (e) { msg = (e as Error).message; }
+        const problems: string[] = [];
+        if (!/Unsupported operator/.test(msg)) problems.push(`not the unsupported-operator error: ${JSON.stringify(msg)}`);
+        if (!msg.includes(JSON.stringify(key.slice(0, 64)))) problems.push("key not JSON-quoted (first 64 chars)");
+        if (key.length > 64 && msg.includes(key.slice(0, 65))) problems.push(`key echoed past 64 chars (message is ${msg.length} chars)`);
+        if (msg.includes("\n")) problems.push("raw newline in message");
+        return { key: JSON.stringify(key.slice(0, 20)), problems };
+      }),
+    );
+    expect(outcome).toEqual(outcome.map(({ key }) => ({ key, problems: [] })));
+  });
 });
 
 describe("security: DCL errors", () => {
@@ -249,6 +270,27 @@ describe("security: connect-string validation is linear (no ReDoS)", () => {
     expect(() => buildSimpleConnectString("::1]", 1521, "S")).toThrow(TypeError);
     expect(() => buildSimpleConnectString("[a.b]", 1521, "S")).toThrow(TypeError);
     expect(performance.now() - start).toBeLessThan(200);
+  });
+});
+
+describe("security: caller keys echoed in messages are JSON-quoted (CWE-117)", () => {
+  it("CTE and $having messages quote the key: no raw newline, quote escaped", async () => {
+    const { oracleMongoWrapperMessages: MSG } = await import("../../src/shared/messages");
+    const key = 'K\nFAKE LOG LINE "x"';
+    const quoted = JSON.stringify(key);
+    const msgs = [MSG.CTE_ANCHOR_COMPUTED(key), MSG.CTE_PROJECT_UNKNOWN_COLUMN(key, "T_U"), MSG.CTE_JOIN_NOT_PROJECTED(key, ["ID"]), MSG.CTE_SET_NOT_PROJECTED(key)];
+    let having = "";
+    try {
+      buildAggregateSQL("T", [{ $group: { _id: "$R", t: { $sum: "$A" } } }, { $having: { [key]: 5 } }] as never, {});
+    } catch (e) {
+      having = (e as Error).message;
+    }
+    msgs.push(having);
+    for (const m of msgs) {
+      expect([m, m.includes("\n")]).toEqual([m, false]);
+      expect([m, m.includes(quoted)]).toEqual([m, true]);
+    }
+    expect(having).toContain(`$having.${quoted}`);
   });
 });
 
