@@ -168,7 +168,7 @@ describe("integration: CTEs and set operations", () => {
     expect(Object.keys(lvl3[0]).sort()).toEqual(["ID", "LVL", "MANAGER_ID", "SALARY"]);
   });
 
-  it("DEFECT: an exclusion project() on the anchor drops the column, as plain find() does", async () => {
+  it("an exclusion project() on the anchor drops the column, as plain find() does", async () => {
     const rows = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project({ SALARY: 0 }), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
       .sort({ LVL: 1, NAME: 1 })
       .toArray<Record<string, unknown>>();
@@ -183,7 +183,7 @@ describe("integration: CTEs and set operations", () => {
     }
   });
 
-  it("DEFECT: a projected anchor refuses $prior / sort on a column it does not carry before the CTE is sent (was ORA-00904)", async () => {
+  it("a projected anchor refuses $prior / sort on a column it does not carry before the CTE is sent (was ORA-00904)", async () => {
     const anchor = () => emp.find({ MANAGER_ID: null }).project({ ID: 1, NAME: 1, MANAGER_ID: 1 });
     const runs = [
       () => withRecursiveCTE(db, "ORG", { anchor: anchor(), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" }, while: { $lt: ["$prior.SALARY", 1000] } } }).toArray(),

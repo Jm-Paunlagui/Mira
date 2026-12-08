@@ -172,6 +172,10 @@ const oracleMongoWrapperMessages = {
     `[withRecursiveCTE] joinOn uses the parent's ${JSON.stringify(String(col).slice(0, 40))}, which is not among the anchor's projected columns (${cols.join(", ")}). Add it to project().`,
   CTE_SET_NOT_PROJECTED: (col: unknown) =>
     `[withRecursiveCTE] set.${JSON.stringify(String(col).slice(0, 40))}: the anchor's project() leaves this column out. Add it to project().`,
+  CTE_PRIOR_NOT_PROJECTED: (col: unknown, cols: string[]) =>
+    `[withRecursiveCTE] $prior.${JSON.stringify(String(col).slice(0, 40))}: the parent row carries only the anchor's columns (${cols.join(", ")}) and LVL. Add it to project() (or drop it from the exclusion).`,
+  CTE_SORT_NOT_PROJECTED: (col: unknown, cols: string[]) =>
+    `[withRecursiveCTE] sort ${JSON.stringify(String(col).slice(0, 40))}: the CTE carries only the anchor's columns (${cols.join(", ")}) and LVL. Add it to project() (or drop it from the exclusion).`,
   CTE_FREE_NEEDS_WHILE: "[withRecursiveCTE] an empty joinOn recurses on every row at each level: give a while condition so it stops.",
   SERIES_INVALID: (why: unknown) => `[series] ${String(why)}.`,
   PIPELINE_NESTED_WRITE: "[aggregatePipeline] $merge / $out cannot be used inside a $facet or $lookup pipeline.",
