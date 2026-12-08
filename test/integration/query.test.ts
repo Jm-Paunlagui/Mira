@@ -156,6 +156,18 @@ describe("integration: CTEs and set operations", () => {
     expect(rows.map((r) => [r.NAME, r.LVL])).toEqual([["CEO", 1], ["CFO", 2], ["CTO", 2], ["Acct", 3], ["Dev1", 3], ["Dev2", 3]]);
   });
 
+  it("DEFECT: M-23: a projected anchor walks the org chart (ORA-01789 today)", async () => {
+    const rows = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project({ ID: 1, NAME: 1, MANAGER_ID: 1 }), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
+      .sort({ LVL: 1, NAME: 1 })
+      .toArray<Record<string, unknown>>();
+    expect(rows.map((r) => [r.NAME, Number(r.LVL)])).toEqual([["CEO", 1], ["CFO", 2], ["CTO", 2], ["Acct", 3], ["Dev1", 3], ["Dev2", 3]]);
+    expect(Object.keys(rows[0]).sort()).toEqual(["ID", "LVL", "MANAGER_ID", "NAME"]);
+    const lvl3 = await withRecursiveCTE(db, "ORG", { anchor: emp.find({ MANAGER_ID: null }).project({ ID: 1, MANAGER_ID: 1, SALARY: 1 }), recursive: { collection: E, joinOn: { MANAGER_ID: "$ORG.ID" } } })
+      .aggregate([{ $match: { LVL: 3 } }, { $sort: { ID: 1 } }]);
+    expect(lvl3.map((r) => [Number(r.ID), Number(r.SALARY)])).toEqual([[4, 120], [5, 130], [6, 100]]);
+    expect(Object.keys(lvl3[0]).sort()).toEqual(["ID", "LVL", "MANAGER_ID", "SALARY"]);
+  });
+
   it("UNION / UNION ALL / INTERSECT / MINUS give set-correct results", async () => {
     const a = () => users.find({ CITY: "Manila" }).project({ NAME: 1 });
     const b = () => users.find({ STATUS: "active" }).project({ NAME: 1 });
