@@ -54,6 +54,19 @@ that matters. Put code-built operators and tenant scoping **after** the spread
 so input cannot override them. `$inSelect` refuses a plain string since
 3.1.0.
 
+## Inherited names and error text (4.1.0)
+
+- Operator, unit and alias names are looked up as **own keys** (`Object.hasOwn` in `src/parsers/filterParser.ts` and `src/pipeline/aggregatePipeline.ts`). A key such as `constructor` or `toString` used to put JavaScript source text into the SQL (never injectable, values were bound); it now gets the error any unknown name gets, and as a `$having` key or table column it is a plain quoted column.
+- Field-level `$not` (4.1.0) adds only `NOT (` and `)` to the SQL; every value inside stays a bind, and a non-object operand is refused.
+- Messages that echo a caller's key quote it with `JSON.stringify` and cut it (`Unsupported operator`: 64 characters; the new `withRecursiveCTE` projection and `$having` value messages: 40), so a key holding a newline or a quote cannot forge a log line (CWE-117).
+
+Tested: `test/unit/builders.test.ts`, "SECURITY: an operator name inherited
+from Object.prototype is refused, never spliced (CWE-1321)", "SECURITY
+(CWE-1321): a $having key that names an inherited Object property is a plain
+column, not JS text"; `test/security/hardening.test.ts`, "SECURITY: field-level
+$not keeps every value bound and refuses hostile operands", "CTE and $having
+messages quote the key: no raw newline, quote escaped".
+
 ## DoS limits
 
 Filters, updates and pipelines: depth 100, 100,000 nodes, self-reference

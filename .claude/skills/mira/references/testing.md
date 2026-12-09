@@ -10,7 +10,7 @@ The builders are exported, so a unit test can assert the SQL and binds a
 query produces: `parseFilter`, `parseUpdate`, `sanitizeFilter`,
 `buildAggregateSQL`, `buildJoinSQL`, `buildConnectBy`, `buildPivot`,
 `buildUnpivot`, `buildWindowExpr`, and `await qb.explain()` for a `find()`
-chain (it builds the SQL without touching the pool). Probed at 4.0.0:
+chain (it builds the SQL without touching the pool). Probed at 4.1.0:
 
 ```ts
 import { parseFilter, parseUpdate, sanitizeFilter, buildAggregateSQL } from "@paunlagui/mira";

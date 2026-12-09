@@ -67,8 +67,8 @@ retries only a transient failure to *get* a connection, never a statement.
 | `MiraValidationError` | typed table with `validate: true`, before any SQL | `isOperational: true`, `statusCode: 422`, `issues: { column, message }[]` |
 | `MiraConcurrencyError` | typed table with `t.version()`: a stale version on `updateOne` / `findOneAndUpdate` / `replaceOne` / `findOneAndReplace` / `deleteOne` / `findOneAndDelete` | `isOperational: true`, `statusCode: 409`, `table`, `expectedVersion`, `currentVersion` |
 | `RangeError` | filter / update / pipeline deeper than 100 levels, more than 100,000 nodes, or self-referencing | — |
-| `TypeError` | the 3.2.0 / 4.0.0 build-time refusals (migration-notes.md), a bad window frame, a bad expression operand, `sanitizeFilter` refusals, `setLogger` with a non-logger, `buildAnyAllSubquery` comparison | message names the value and the form to use |
-| `Error` | unknown operator or stage; `$rename`; empty update; `withTies` or `after()` without sort; chaining after a terminal; `sql` tag refusals; `$merge` not last or without `fields`; set-operation column-count mismatch | message names the problem |
+| `TypeError` | the 3.2.0 / 4.0.0 / 4.1.0 build-time refusals (migration-notes.md), including `[null comparison] …` (an ordering operator with `null`), a bare `$subquery`, `$options` without `$regex`, a bad field-level `$not` operand, a pipeline condition that is not a condition, a non-object `$having` value, and the `withRecursiveCTE` projection refusals; a bad window frame, a bad expression operand, `sanitizeFilter` refusals, `setLogger` with a non-logger, `buildAnyAllSubquery` comparison | message names the value and the form to use; since 4.1.0 a caller's key is JSON-quoted and length-capped in these messages |
+| `Error` | unknown operator (`[filterParser] Unsupported operator: "$x"`, quoted and cut at 64 characters since 4.1.0) or stage; `$not` on a JSON path; `$rename`; empty update; `withTies` or `after()` without sort; chaining after a terminal; `sql` tag refusals; `$merge` not last, without `fields`, or with an `on` that is not an object of columns (an array `on` since 4.1.0); set-operation column-count mismatch | message names the problem |
 
 Build-time `TypeError` / `Error` refusals happen before any SQL is sent. Thrown
 from inside a collection call they may reach you wrapped as a `MiraDbError` of
@@ -84,7 +84,7 @@ kind `statement` (the message keeps the text).
 | ORA-00918 | column ambiguously defined: `$lookup` without `select` |
 | ORA-00942 | table or view does not exist |
 | ORA-01456 / ORA-01555 / ORA-01466 | read-only transaction: write attempted / snapshot too old / started right after DDL |
-| ORA-01789 / ORA-01790 | set operation or `$facet` with unequal column counts / types |
+| ORA-01789 / ORA-01790 | set operation or `$facet` with unequal column counts / types (a projected recursive-CTE anchor no longer causes it since 4.1.0) |
 | ORA-01795 | more than 1000 IN-list expressions (Mira avoids it) |
 | ORA-02014 | FETCH FIRST + FOR UPDATE (Mira uses a ROWID subquery) |
 | ORA-30006 | `forUpdate({ wait })` expired |

@@ -72,7 +72,7 @@ UPDATE "ORDERS" SET "PRICE" = (SELECT "PRICE" FROM "PRODUCTS" WHERE "ORDERS"."PR
 - `join.on` maps **target column → joined column** (`{ PRODUCT_ID: "ID" }`; `"TABLE.COL"` keys and values are accepted and the table part dropped).
 - `set` values: `"$joined.COL"` (or `"<JOIN_TABLE>.COL"`) is a joined column; anything else is bound.
 - `where` keys are columns of the joined table, equality only, ANDed into the `EXISTS`.
-- **Caution (doc drift at 4.0.0):** the JSDoc example writes `on: { localField: "product_id", foreignField: "id" }` and says an inline view is tried first. The code has no inline-view path, and that `on` shape builds `"ORDERS"."localField" = "PRODUCT_ID" AND "ORDERS"."foreignField" = "ID"` (probed). Use the target→joined map shown above.
+- **Caution (doc drift, still at 4.1.0):** the JSDoc example writes `on: { localField: "product_id", foreignField: "id" }` and says an inline view is tried first. The code has no inline-view path, and that `on` shape builds `"ORDERS"."localField" = "PRODUCT_ID" AND "ORDERS"."foreignField" = "ID"` (probed). Use the target→joined map shown above.
 
 Tested: `test/integration/collection.test.ts`, "updateFromJoin: joined column,
 literal, dotted target/where columns".

@@ -1,7 +1,7 @@
 # TypeScript: typed reads, typed tables, exported types
 
 `db` = a Mira db handle. Examples here are **illustrative**: type-checked
-with `tsc --strict` against the published 4.0.0 declarations.
+with `tsc --strict` against the 4.1.0 declarations.
 
 ## Generic reads on the untyped API
 
@@ -70,11 +70,12 @@ untyped signatures. Write a filter on a typed table the typed way; for forms
 the types do not offer (for example `$gt: { $subquery: … }`, where `$gt` is
 typed as the column's value) use `.untyped` or an `OracleCollection`.
 
-Typed-layer facts at 4.0.0:
+Typed-layer facts at 4.1.0 (`FieldOperators` / `NotOperand` / `Filter` in `src/typed/table.ts`; type-tested in `test/types/operators.types.ts`):
 
 - `$rename` is not in `Update` (compile error, `TS2353`).
 - `$gtAny` … `$lteAll` take `AnyAllSubquery` = `{ collection: string; field: string }`; a list is a compile error (and a run-time `TypeError`).
-- **Caution:** `FieldOperators.$not` (field level) compiles, but the run time throws "Unsupported operator: $not". Use the top-level `$not: { COL: … }`.
+- Field-level `$not` takes an object holding **at least one operator**: `{ SALARY: { $not: { $gt: 1, $lt: 9 } } }`, `{ NAME: { $not: { $regex: "^J", $options: "i" } } }`. A bare value (`$not: 5`), `{}`, `$options` alone, `null`, `[]` or a `RegExp` is a compile error (4.1.0; 4.0 compiled these and threw at run time). For "not equal to a value" use `$ne`. A typed field-level `$not` builds the same SQL as the untyped one (filters.md).
+- A column value of the wrong primitive type is a compile error: `{ NAME: 5 }`, `{ SALARY: "abc" }`, `{ SALARY: [1, 2] }` (4.1.0; before, `Record<never, never>` in `FieldOperators` disabled TypeScript's weak-type check and any value compiled). For a list write `{ SALARY: { $in: [1, 2] } }`; cast only where the mismatch is intended. Types only: runtime and SQL are unchanged.
 
 ## Exported types
 
