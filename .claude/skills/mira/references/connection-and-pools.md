@@ -21,7 +21,7 @@ declare function createMira<P extends string>(input: MiraConfig<P> | ResolvedMir
 | Key | Type | Notes |
 | --- | --- | --- |
 | `pools` | `Record<P, PoolConfig>` | Name: a letter, then up to 63 letters, digits or `_` |
-| `defaultPool?` | `P` | Required when there is more than one pool |
+| `defaultPool?` | `P` | Required when there is more than one pool. Typed `NoInfer<P>`: the pool names are inferred from `pools` only, and `defaultPool` is checked against them (4.1.0) |
 | `driver?` | `DriverOptions` | Process-wide. Left out: whatever `configureDriver()` set, else `"auto"` |
 | `logger?` | `MiraLogger \| false` | Process-wide. Left out: the console, warnings and errors only. `false` silences Mira |
 
@@ -60,7 +60,7 @@ Pool-lifecycle detail goes to `debug`, which may be left out.
 | `collection(table, pool?)` | `new OracleCollection(table, db(pool))` |
 | `schema(pool?)`, `dcl(pool?)`, `transaction(pool?)` | `OracleSchema`, `OracleDCL`, `Transaction` on that pool |
 | `open()` | opens every pool now; resolves `[{ name, success, error? }]` (a failing pool is reported, not thrown) |
-| `stats()` | `{ timestamp, pools, healthMetrics, abandoned }` |
+| `stats()` | `{ timestamp, pools, healthMetrics, abandoned }`. Per open pool: `poolMin`, `poolMax`, `connectionsOpen`, `connectionsInUse`, `connectionsAvailable`, `queueLength`, `utilizationPct`, `capacityPct`, `isHighUtilization`, `isNearCapacity`, the abandoned / zombie counters and `recommendation`; `countsApproximate: true` when the counts are estimates (Thick mode, see Gotchas) |
 | `health` | `MiraHealth<P>` (below) |
 | `close()` | closes this instance's pools; idempotent |
 | `closed` | `true` after `close()` |
@@ -110,15 +110,17 @@ Closing: a pool not closed within 10 s + 2 × `connectTimeout` is abandoned
 ## Gotchas
 
 - **Thick mode needs worker threads.** Set `UV_THREADPOOL_SIZE` to at least the sum of every pool's `poolMax`, plus 3 per pool, plus 2, in the environment before the process starts. Too few threads can hang the process with no error (README "Thin or Thick mode").
-- **Session time zone** is the process's zone (region in Thin mode, UTC offset in Thick mode). Thick mode in a daylight-saving zone: run on `TZ=UTC`. Known limitation at 4.0.0: a `Date` in the hour repeated when clocks go back can read back one hour off; processes that write such instants should run on UTC.
+- **Thick mode: `stats()` counts are estimates (4.1.0).** Mira never reads the driver's pool counts in Thick mode (that read could block the JS thread for good while OCI aged out sessions over a dead link). `connectionsInUse` is counted by Mira; `connectionsOpen` is max(`connectionsInUse`, `poolMin`); every Thick pool's entry has `countsApproximate: true`, and `connectionsAvailable`, `utilizationPct`, `capacityPct`, `isHighUtilization` and `isNearCapacity` are computed from the estimate (`_poolCounts` / `getPoolStats` in `src/driver/oracle.ts`). Base Thick dashboards and alerts on `connectionsInUse` and `queueLength`. Thin mode reports the driver's counts, with no `countsApproximate`. Tested: `test/unit/adapter.test.ts`, "counts connections in JS, never reads the driver's counts, and reports connectionsOpen as an estimate".
+- **Session time zone** is the process's zone (region in Thin mode, UTC offset in Thick mode). Thick mode in a daylight-saving zone: run on `TZ=UTC`. Known limitation (README, still open at 4.1.0): a `Date` in the hour repeated when clocks go back can read back one hour off; processes that write such instants should run on UTC.
 - Native `JSON` columns (`t.json({ native: true })`) need Thin mode or Oracle Client 21c+.
 - A second live `createMira()` that names an already-held pool is refused. Whether an app may have more than one instance is a project rule.
 
-Example (adapted from README "Several pools": two of its three pools, plus the
-type argument; compiled under `strict` against the 4.0.0 typings):
+Example (adapted from README "Several pools": two of its three pools;
+compiled under `strict` against the 4.1.0 typings, where `P` is inferred from
+`pools` as `"appDb" | "appDbBulk"`):
 
 ```ts
-const mira = createMira<"appDb" | "appDbBulk">({
+const mira = createMira({
   pools: {
     appDb:     { user: "APP", password: appSecret, connectString: "db-host:1521/APP", poolMax: 20, queueMax: 40 },
     appDbBulk: { user: "APP", password: appSecret, connectString: "db-host:1521/APP", poolMin: 1, poolMax: 6, queueTimeout: 30000 },
@@ -128,14 +130,10 @@ const mira = createMira<"appDb" | "appDbBulk">({
 await mira.transaction("appDbBulk").withReadOnlyTransaction(async (s) => s.collection("ORDERS").countDocuments());
 ```
 
-**Caution (typings, 4.0.0):** with more than one pool *and* a literal
-`defaultPool`, `createMira({ pools: { appDb, appDbBulk }, defaultPool: "appDb" })`
-infers `P = "appDb"` and fails to compile (`TS2353: 'appDbBulk' does not exist`,
-then `mira.db("appDbBulk")` is `TS2345`). Probable cause (read from the
-`.d.ts`, not proven): `defaultPool` is `NoInfer<P>` in `MiraConfig<P>` but plain
-`P` in the `ResolvedMiraConfig<P>` branch of the parameter union. Runtime is
-unaffected. Work
-around it with the explicit type argument above, or
-`createMira(defineConfig({ … }))`, or leave `defaultPool` out when there is one
-pool. A config typed `Record<string, PoolConfig>` gives `P = string` and is not
-affected.
+Since 4.1.0 this shape type-checks with or without `as const`, and
+`createMira(defineConfig({ … }))` keeps every pool name; a `defaultPool` that
+is not one of the pools is a compile error (`createMira` signature in
+`src/driver/createMira.ts`; 4.0.0 inferred `P` from `defaultPool` and failed
+with `TS2353`). Type-tested in `test/types/createMira.types.ts`. A config typed
+`Record<string, PoolConfig>` (or `ResolvedMiraConfig` with no type argument)
+gives `P = string`.

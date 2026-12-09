@@ -73,7 +73,7 @@ await new Transaction(db).withTransaction(async (s) => {
 await sql`SELECT ID FROM ${sql.ident("ORDERS")} WHERE ID IN (${ids}) AND TOTAL >= ${min}`.rows<{ ID: number }>(db);
 ```
 
-## Top gotchas (4.0.0)
+## Top gotchas (4.1.0)
 
 1. Identifiers are quoted, so case-sensitive (`quoteIdentifier` wraps in `"…"`).
 2. `$group` with `_id: "$COL"` outputs the column `COL`, not `_id`. Sorting or matching on `_id` afterwards is ORA-00904.
@@ -86,4 +86,6 @@ await sql`SELECT ID FROM ${sql.ident("ORDERS")} WHERE ID IN (${ids}) AND TOTAL >
 9. Money (`NUMBER` with scale > 0) reads back as an exact string.
 10. `deleteMany({})` deletes every row (`DELETE FROM "T" t0` with no WHERE).
 11. `aggregate()` runs immediately; it is a Promise, not a lazy builder. To see its SQL without running it, use `buildAggregateSQL(table, pipeline, {})`.
-12. A filter or stage that 3.1 silently misread now throws a `TypeError` before any SQL is sent (see migration-notes.md).
+12. A filter or stage that an earlier version silently misread now throws a `TypeError` before any SQL is sent (see migration-notes.md).
+13. An ordering comparison with `null` (`$gt: null`, a `null` `$between` bound) throws a `TypeError` (4.1.0); test null with `$eq: null` / `$ne: null` / `$exists`.
+14. Field-level `$not` (`{ A: { $not: { $gt: 5 } } }`) is plain SQL `NOT`: rows where `A` is NULL never match.

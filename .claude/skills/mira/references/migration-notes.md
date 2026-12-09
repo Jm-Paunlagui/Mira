@@ -1,11 +1,66 @@
 # Migration notes and open Mira findings
 
 The package ships `CHANGELOG.md` and `docs/MIGRATION-3.0.md`,
-`docs/MIGRATION-3.2.md`, `docs/MIGRATION-4.0.md`
+`docs/MIGRATION-3.2.md`, `docs/MIGRATION-4.0.md`, `docs/MIGRATION-4.1.md`
 (`node_modules/@paunlagui/mira/…`). They are the authority for an upgrade;
 this page is the short map.
 
-## Upgrading to the version in `VERSION` (4.0.0)
+## Upgrading to the version in `VERSION` (4.1.0)
+
+A `^4.0.0` range picks up 4.1.0 on the next install: read
+`docs/MIGRATION-4.1.md` before that install. From 3.x, read the 4.0.0 notes
+below first (a `^3.x` range does not move to 4.x).
+
+Theme: queries that silently returned wrong results now throw or return the
+right rows, and the typed API matches what the runtime runs. Every refusal
+below is raised at build time, before any SQL is sent.
+
+**4.1.0 (now throws: a `TypeError` unless the row says otherwise).**
+
+| You wrote | 4.0 did | Now | Ref |
+| --- | --- | --- | --- |
+| `{ A: { $subquery: { … } } }` with no comparison (M-07) | put the subquery in `WHERE` (silently wrong on 23ai) | throws; compare it: `{ A: { $gt: { $subquery: … } } }` | filters.md |
+| `{ A: { $options: "i" } }` with no sibling `$regex` | empty `WHERE`, or flags dropped | throws (`$options: undefined` is fine) | filters.md |
+| a pipeline condition that is not a condition (`if: "$FLAG"`, `false`, a number, `[]`, `{}`, missing `if`, `{ COL: {} }`, `null`) | `1=1`: every row took `then` | throws; `true` still means always | aggregation.md |
+| `{ $gt: 5 }` (any comparison) with no column, `{ $and: [] }` in a pipeline condition | a column named `"gt"` / `1=1` | throws | aggregation.md |
+| `{ $having: { total: 5 } }` (any non-object value) | ignored: every group | throws; `{}` / `{ total: {} }` unchanged | aggregation.md |
+| `$gt` / `$gte` / `$lt` / `$lte: null`, or a `null` `$between` / `$notBetween` bound, in filters, JSON paths, `$elemMatch`, pipeline conditions and `$having` | compared with NULL: no rows (a JSON path: the wrong rows) | throws | filters.md, aggregation.md |
+| `withRecursiveCTE`: `$prior.X`, `.sort()`, a `joinOn` parent or a `set` column the projected anchor does not carry; an exclusion removing every column; a computed column, unknown column or `include()` on the anchor | ORA-01789 / ORA-00904 at Oracle, or the exclusion ignored | throws | ctes-and-hierarchies.md |
+| `$merge` with an array `on` | built `tgt."0" = src."ID"` | `Error` "Invalid $merge: on must map at least one target column" | aggregation.md |
+| an operator or unit name inherited from `Object.prototype` (`{ A: { constructor: 1 } }`, a `$now` / `$dateTrunc` unit, a `$matchRecognize` measure or variable) | JavaScript text in the SQL (never injectable: values were bound) | the usual error for an unknown name: `Error` "Unsupported operator" (filter), `TypeError` "unknown unit" (`$now`), `Error` for `$dateTrunc` / `$matchRecognize` | filters.md, aggregation.md |
+
+The `Unsupported operator` message now quotes and caps the key
+(`Unsupported operator: "$x"`, CWE-117): code that matches the old text
+must allow the quotes.
+
+Code: `_parseFieldExpr` / `_fieldNot` (`src/parsers/filterParser.ts`),
+`jsonFieldCondition` (`src/parsers/jsonPath.ts`), `_buildCondExpr` and the
+`$having` / `$merge` builders (`src/pipeline/aggregatePipeline.ts`),
+`_anchorShape` / `RecursiveCTEResult._buildSQL` (`src/pipeline/cteBuilder.ts`);
+messages in `src/shared/messages/oracleWrapper.messages.ts`.
+
+**4.1.0 (returns different rows; the 4.0 result was wrong).** Exclusion
+projection on a recursive anchor is honoured; `$eq` / `$ne: null` in a
+pipeline condition, in `$having`, and with null on the left of an expression
+are `IS NULL` / `IS NOT NULL`; a `Date` or `Buffer` operand in a pipeline
+condition is bound and compared; `$merge` updates `fields` named like
+`Object.prototype` members. Reports built on these may change.
+
+**4.1.0 (now works).** Field-level `$not` (`NOT (…)`, NULL rows do not match);
+an inclusion-projected recursive anchor; `createMira` with several pools and a
+`defaultPool`; columns named `constructor` / `toString` in `withRecursiveCTE`
+and `$having`; `$&` / `$$` in recursive-CTE column names.
+
+**4.1.0 (types).** Field-level `$not` with a bare value, `{}`, `$options`
+alone or a `RegExp`, and a column value of the wrong primitive type
+(`{ NAME: 5 }`), are compile errors (typescript.md). Pool names are inferred
+from `pools` only (connection-and-pools.md).
+
+**4.1.0 (Thick mode).** `stats()` never reads the driver's counts:
+`connectionsOpen` is max(`connectionsInUse`, `poolMin`) and
+`countsApproximate: true` is always set (connection-and-pools.md).
+
+## Upgrading to 4.0.0
 
 A `^3.x` range does not move to 4.0: install `@paunlagui/mira@4` explicitly.
 Valid queries build byte-identical SQL from 3.1.2 to 4.0.0; what changed is
@@ -64,18 +119,18 @@ grant / revoke allow-list, connect-string validation, nesting / node limits,
 `fromEnv` with `MIRA_DB_*`); sessions open in the process's time zone (2.x
 forced `+00:00`); pool defaults are 10 / 50 / 40.
 
-## Open Mira findings at 4.0.0
+## Open Mira findings at 4.1.0
 
 The references document **code** behaviour. Each entry below was reproduced
-against the 4.0.0 source with the exported builders (output quoted in the
+against the 4.1.0 source with the exported builders (output quoted in the
 reference named). Drop an entry when its probe shows the fix.
+
+Closed in 4.1.0 (probed): M-07 (bare filter `$subquery`), M-22 (loose
+pipeline conditions and scalar `$having`), M-23 (projected recursive-CTE
+anchor), field-level `$not` throwing at run time, and the `createMira`
+several-pools typing.
 
 | ID | Finding | Probe | Ref |
 | --- | --- | --- | --- |
-| M-07 | bare filter `$subquery` builds `WHERE (SELECT * FROM "E")` | `parseFilter({ SAL: { $subquery: { collection: "E" } } })` | filters.md |
 | M-18c | a `$group._id` object member that is not `"$COL"` is read as a column (`{ lit: 5 }` → `"lit"`) | `buildAggregateSQL("T", [{ $group: { _id: { lit: 5 }, t: { $sum: "$A" } } }], {})` | aggregation.md |
-| M-22 | `$cond.if` of a string or `{}` → `1=1`; a `Date` value in a filter-form condition → `1=1`; single-key `{ $gt: 5 }` → column `"gt"`; scalar `$having` value ignored | `buildAggregateSQL` with each form | aggregation.md |
-| M-23 | a projected recursive-CTE anchor builds an anchor with fewer columns than the CTE column list (Oracle: ORA-01789 per Mira's migration docs; not reproduced on a database here) | `withRecursiveCTE(…, { anchor: emp.find(f).project({ ID: 1 }), … })._buildSQL(cols)` | ctes-and-hierarchies.md |
-| (unnumbered) | typed `FieldOperators.$not` compiles, but field-level `$not` throws "Unsupported operator: $not" at run time | `parseFilter({ A: { $not: { $gt: 5 } } })` | filters.md, typescript.md |
 | (unnumbered) | `updateFromJoin` JSDoc shows `on: { localField, foreignField }` and an inline-view first attempt; the code takes `on: { TARGET_COL: "JOINED_COL" }` and has only the correlated-subquery form | stub connection capturing the UPDATE | joins-and-lookup.md |
-| (unnumbered) | `createMira` with several pools and a literal `defaultPool` infers `P` from `defaultPool` and does not compile (TS 6.0.3, `strict`); README "Several pools" shows this form | `tsc` on the README example | connection-and-pools.md |

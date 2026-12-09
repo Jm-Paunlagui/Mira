@@ -36,7 +36,7 @@ buildAggregateSQL("T", [{ $match: { S: "x" } }, { $group: { _id: "$R", total: { 
 | --- | --- | --- |
 | `$match` | a filter (filters.md) | `WHERE` |
 | `$group` | `{ _id: null \| "$COL" \| { ALIAS: "$COL", … } \| { $rollup \| $cube: [cols], grouping?: true } \| { $groupingSets: [[…], […], []] }, ALIAS: accumulator, … }` | `_id: { REGION: "$R", Y: "$Y" }` → `SELECT "R" AS "REGION", "Y" AS "Y", … GROUP BY "R", "Y"`. `$rollup` + `grouping: true` → `GROUP BY ROLLUP("R", "P")` plus `GROUPING("R") AS "GROUPING_R"`. `$groupingSets` → `GROUP BY GROUPING SETS(("R"), ("P"), ())`. An array `_id` holding a `"$COL"` throws `TypeError` (3.2.0); an array of literals only equals `_id: null`. A `$group` with no output column throws `TypeError` |
-| `$having` | `{ ALIAS: { $gt \| $gte \| $lt \| $lte \| $eq \| $ne: v, … } }` | Must directly follow a `$group` (otherwise `Error`). Several operators on one alias are ANDed. An unknown operator throws `TypeError` (3.2.0) |
+| `$having` | `{ ALIAS: { $gt \| $gte \| $lt \| $lte \| $eq \| $ne: v, … } }` | Must directly follow a `$group` (otherwise `Error`). Several operators on one alias are ANDed. An unknown operator throws `TypeError` (3.2.0). Since 4.1.0: a value that is not an object of operators (`{ total: 5 }`, `true`, `[]`, a `Date`, or a scalar for the whole `$having`) throws `TypeError` "… takes an object of operators …" (it was skipped, so every group came back); `$having: {}` and `{ total: {} }` still add no `HAVING`; `$eq` / `$ne: null` → `HAVING MAX("A") IS NULL` / `IS NOT NULL`; an ordering operator with `null` throws `TypeError`; a key is looked up among the `$group` aliases as an own key only, so `constructor` is the column `"CONSTRUCTOR"`, not JavaScript text |
 | `$project` | `{ COL: 1, ALIAS: "$COL" \| expr }` | `SELECT "ID", "name", "F" \|\| :agg_0 \|\| "L" AS "FULL"`. An exclusion (`{ X: 0 }`) gives `SELECT *` |
 | `$addFields` | `{ ALIAS: expr \| { $window } }` | `SELECT "T".*, ROUND(…) AS "TAX"` |
 | `$sort` | `{ COL: 1 \| -1 \| { order, nulls } }` | `ORDER BY` (keys upper-cased) |
@@ -53,7 +53,7 @@ buildAggregateSQL("T", [{ $match: { S: "x" } }, { $group: { _id: "$R", total: { 
 | `$replaceRoot` | `{ newRoot: "$" }` | pass-through (`SELECT * FROM …`); `"$<current source>"` also passes through. Any other `newRoot` (a column, an object, a missing value) throws `TypeError` (3.1.2 / 3.2.0) |
 | `$unwind` | — | **throws `TypeError`** (3.2.0), also inside `$facet` and `$lookup` pipelines. Use `$jsonTable` |
 | `$out` | `"TABLE"` | `INSERT INTO "ARCHIVE" SELECT * FROM "T" WHERE …` |
-| `$merge` | `{ into, on: { TARGET_COL: "SRC_COL" }, fields: [cols], whenMatched?: "merge" \| "keepExisting", whenNotMatched?: "insert" \| "discard" }` | `MERGE INTO "SUMMARY" tgt USING (…) src ON (tgt."REGION" = src."REGION") WHEN MATCHED THEN UPDATE SET … WHEN NOT MATCHED THEN INSERT …`. Must be the **last** stage; `fields` is required; ON columns are never updated (ORA-38104) |
+| `$merge` | `{ into, on: { TARGET_COL: "SRC_COL" }, fields: [cols], whenMatched?: "merge" \| "keepExisting", whenNotMatched?: "insert" \| "discard" }` | `MERGE INTO "SUMMARY" tgt USING (…) src ON (tgt."REGION" = src."REGION") WHEN MATCHED THEN UPDATE SET … WHEN NOT MATCHED THEN INSERT …`. Must be the **last** stage; `fields` is required; ON columns are never updated (ORA-38104). Since 4.1.0 the ON check reads `on`'s own keys only, so a field named `constructor` / `toString` is updated like any other; an array `on` (`["ID"]`) throws `Error` "Invalid $merge: on must map at least one target column" |
 
 `$lookup` and `$facet` sub-pipelines are hoisted into the outer `WITH` (Oracle
 refuses a nested `WITH`, ORA-32034). `$merge` and `$out` are not allowed in
@@ -86,15 +86,38 @@ numbers, so money loses exactness there.
 - Arithmetic: `$add`, `$subtract`, `$mul`, `$divide`, `$mod`, `$abs`, `$ceil`, `$floor`, `$round: [x, places]`, `$trunc: [x, places]`.
 - String: `$concat: [...]` (`||`), `$toUpper`, `$toLower`, `$substr: [x, start, len]`.
 - Null: `$ifNull: [x, fallback]` → `COALESCE`.
-- Conditional: `$cond: { if, then, else }`, `$switch: { branches: [{ case, then }], default }`. A condition is either the expression form `{ $gte: ["$S", 90] }` (two operands; `{ $eq: ["$x", null] }` → `IS NULL`) or the filter form `{ S: { $gte: 90 } }`, combined with `$and`, `$or`, `$not`. Since 3.2.0 the filter form must hold **one column and one operator** and an unknown operator throws `TypeError`; combine several with `$and`.
-- Dates (probed): `$dateToString: { format, date }` → `TO_CHAR("C", 'YYYY-MM')`; `$dateDiff: { startDate, endDate, unit: "day" | "week" | "month" | "quarter" | "year" }`; `$dateAdd: { startDate, unit, amount }` (`month` → `ADD_MONTHS`); `$dateTrunc: { date, unit }` → `TRUNC("A", 'MM')`; `$lastDayOfMonth` → `LAST_DAY`; `$year`, `$month`, `$dayOfMonth` → `EXTRACT`.
+- Conditional: `$cond: { if, then, else }`, `$switch: { branches: [{ case, then }], default }`. A condition is either the expression form `{ $gte: ["$S", 90] }` (two operands) or the filter form `{ S: { $gte: 90 } }` / `{ S: value }`, combined with `$and`, `$or`, `$not`. Since 3.2.0 the filter form must hold **one column and one operator** and an unknown operator throws `TypeError`; combine several with `$and`. The rules below (`_buildCondExpr` in `src/pipeline/aggregatePipeline.ts`) apply to `$cond.if`, a `$switch` case, a `$matchRecognize` define and a recursive `while`.
+- Dates (probed): `$dateToString: { format, date }` → `TO_CHAR("C", 'YYYY-MM')`; `$dateDiff: { startDate, endDate, unit: "day" | "week" | "month" | "quarter" | "year" }`; `$dateAdd: { startDate, unit, amount }` (`month` → `ADD_MONTHS`); `$dateTrunc: { date, unit }` → `TRUNC("A", 'MM')`; `$lastDayOfMonth` → `LAST_DAY`; `$year`, `$month`, `$dayOfMonth` → `EXTRACT`. A `$dateTrunc` unit is an own-key lookup since 4.1.0: `unit: "constructor"` throws "$dateTrunc expects unit one of …" like any unknown unit (so do a `$matchRecognize` measure or pattern variable named after an `Object.prototype` member).
 - JSON: `$size` → `JSON_VALUE("TAGS", '$.size()' RETURNING NUMBER)` (19c and later).
 - Other: `$literal`, `$window` (window-functions.md), `$prev` / `$next` (only in `$matchRecognize.define`).
 - An operand that is neither a column, an expression nor a plain value (for example an object with a custom `toString`), or a non-finite number, throws `TypeError`.
 
-## Cautions (open at 4.0.0; each probed)
+## Pipeline conditions (4.1.0; each probed)
 
-- **M-22, conditions that are still read loosely:** `$cond.if` given a string or `{}` becomes `CASE WHEN 1=1`; a `Date` as the value of a filter-form condition (`{ A: new Date(0) }`) also becomes `1=1`; a single-key `{ $gt: 5 }` is read as a column named `gt` (`"gt" = :cond_0`); a scalar `$having` value (`{ total: 5 }`) is ignored (no HAVING). Always write `{ COL: { $op: value } }` or `{ $op: ["$COL", value] }`.
+| You write | Probed result |
+| --- | --- |
+| `true` | `CASE WHEN 1=1` ("always") |
+| a string (`"$FLAG"`), `false`, a number, `[]`, `{}`, a missing `if`, `null`, `{ COL: {} }` | `TypeError` "[aggregatePipeline] A condition (…) is { COL: { $op: value } }, …; got <string:5>" (it used to be `1=1`, so every row took `then`) |
+| `{ $gt: 5 }` (also `$gte` `$lt` `$lte` `$eq` `$ne`), `{ $and: [] }`, `$and` / `$or` with a non-list | `TypeError` "… names no column (it was read as a column named "gt") …". Any other `$`-key is a column: `{ $A: 5 }` → `"A" = :cond_0`; a real column named `gt` is `{ gt: 5 }` |
+| `{ AT: someDate }`, `{ PIC: someBuffer }` (any `Uint8Array`) | `"AT" = :cond_0` with the value bound (a `Date` used to be `1=1`; a `Buffer` threw "one column and one operator") |
+| `{ CITY: { $eq: null } }`, `{ $eq: ["$CITY", null] }`, `{ $eq: [null, "$CITY"] }` | `"CITY" IS NULL` (`$ne` → `IS NOT NULL`), nothing bound |
+| `{ CITY: null }` | `TypeError` (the condition message, "got <null>"): write `{ CITY: { $eq: null } }` |
+| `{ A: { $gt: null } }`, `{ $gt: ["$A", null] }` (null on either side; `$gte` `$lt` `$lte` too) | `TypeError` "[null comparison] $gt on "A" compares with null: …" |
+
+For a column's truth value write `{ FLAG: 1 }` or `{ $eq: ["$FLAG", 1] }`.
+
+Tested: `test/unit/pipelineConditions.test.ts`, "M-22a: a $cond.if / $switch
+case / $matchRecognize define / recursive while that is not a condition throws
+TypeError (was 1=1)", "M-22c: a Date operand in a simple condition is bound as
+a value, not read as 1=1", "M-22e: { COL: { $eq: null } } / { COL: { $ne:
+null } } build IS NULL / IS NOT NULL with no bind (was = :cond_0 / <> :cond_0
+bound to NULL: never true)", "M-22b: a $having value that is not an object of
+operators throws TypeError (was ignored: every group returned)";
+`test/integration/pipelineConditions.test.ts`, "W8c: $having { N: { $gt: null
+} } is refused (Oracle returned no group)".
+
+## Cautions (open at 4.1.0; probed)
+
 - **M-18c, `$group._id` object members are not checked:** `{ _id: { lit: 5 } }` groups by a column named `lit` (`SELECT "lit" AS "LIT" … GROUP BY "lit"`), and `_id: "R"` (no `$`) groups by column `R`. Give every member as `"$COL"`.
 
 ## PIVOT / UNPIVOT (collection methods, not stages)

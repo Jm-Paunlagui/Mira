@@ -55,7 +55,7 @@ const off = onQuery((e) => { if (e.durationMs > 500) log.warn(`slow ${e.operatio
 
 ## Optimizer hints
 
-Mira 4.0.0 has **no hint API** (no hint option anywhere in `src/`). If a hint is
+Mira 4.1.0 has **no hint API** (no hint option anywhere in `src/`). If a hint is
 truly required, write the statement with the `sql` tag. Whether a project
 allows that is a project rule.
 
