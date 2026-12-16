@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [4.1.1] — 2026-12-16
+
+No code changes.
+
+### Fixed
+
+- **The packaged `mira` skill now matches the release.** 4.1.0 was published with the 4.0.0 skill. A unit test now fails if the skill `VERSION` differs from the package version.
+
 ## [4.1.0] — 2026-12-08
 
 Theme: queries that silently returned wrong results now throw or return the right rows, and the typed API matches what the runtime runs. See [MIGRATION-4.1](docs/MIGRATION-4.1.md) for what to search for in your code.
