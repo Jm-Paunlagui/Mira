@@ -5,7 +5,10 @@ The package ships `CHANGELOG.md` and `docs/MIGRATION-3.0.md`,
 (`node_modules/@paunlagui/mira/…`). They are the authority for an upgrade;
 this page is the short map.
 
-## Upgrading to the version in `VERSION` (4.1.0)
+## Upgrading to the version in `VERSION` (4.1.1)
+
+4.1.1 changes no code: it ships this skill, which 4.1.0 did not. The notes
+below are the 4.1.0 changes.
 
 A `^4.0.0` range picks up 4.1.0 on the next install: read
 `docs/MIGRATION-4.1.md` before that install. From 3.x, read the 4.0.0 notes
