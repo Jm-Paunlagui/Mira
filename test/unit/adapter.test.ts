@@ -564,12 +564,25 @@ describe("unit/adapter: health monitor and circuit breaker", () => {
     await A.withConnection("s_throwcheck", async () => 1);
     warm = false;
     const before = getLogger();
-    let thrown = 0;
-    setLogger({ info() {}, warn: () => { if (thrown++ === 0) throw new Error("logger down"); }, error() {} });
+    // Throw only on this pool's own failure log: pools left by earlier scenarios are still checked at
+    // this cadence and also warn, some from places nothing catches.
+    const warnings: string[] = [];
+    let thrown = false;
+    setLogger({
+      info() {},
+      warn: (m: unknown) => {
+        warnings.push(String(m));
+        if (!thrown && String(m).startsWith('Pool "s_throwcheck" health check failed')) {
+          thrown = true;
+          throw new Error("logger down");
+        }
+      },
+      error() {},
+    });
     A.nudgePoolHealth("s_throwcheck"); // check fails → its failure log throws → checkPool rejects → _runCheck logs it
     await wait(50);
     setLogger(before);
-    expect(thrown).toBeGreaterThan(1);
+    expect(warnings).toContain('Health check "s_throwcheck": logger down');
     A.setPoolHealthWatched(false);
     timeScale = 1;
   });
